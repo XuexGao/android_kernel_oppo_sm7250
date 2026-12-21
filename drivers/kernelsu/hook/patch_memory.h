@@ -17,7 +17,7 @@
 #elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 0, 0)
 #include "asm/insn.h" // IWYU pragma: keep
 #endif
-#elif defined(__x86_64__)
+#elif defined(__x86_64__) || defined(__riscv)
 #include <asm/ptrace.h>
 #else
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 0, 0)
@@ -28,7 +28,7 @@
 #define KSU_PATCH_TEXT_FLUSH_DCACHE 1
 #define KSU_PATCH_TEXT_FLUSH_ICACHE 2
 
-unsigned long phys_from_virt(unsigned long addr, int *err);
+phys_addr_t phys_from_virt(unsigned long addr, int *err);
 int ksu_patch_text(void *dst, void *src, size_t len, int flags);
 void *scan_call_to(void *start, size_t size, void *target);
 

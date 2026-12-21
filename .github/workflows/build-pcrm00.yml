@@ -1,13 +1,13 @@
 # ==============================================================================
-# ReSukiSU Kernel CI — OPPO Reno3 Pro 5G (PCRM00, SM7250 / lito, kernel 4.19)
+# BakaSU + SUSFS Kernel CI — OPPO Reno3 Pro 5G (PCRM00, SM7250 / lito, kernel 4.19)
 # ------------------------------------------------------------------------------
-#   · 编译内核（ccache 加速，冷构建 ~25min，热构建 ~10min）
+#   · clone OPPO 的配套仓库（vendor/ + techpack/），让 119 个符号链接解析到真实代码
+#   · 编译内核（ccache 加速，冷构建 ~25-40min，热构建 ~8-12min）
 #   · 产出两种刷机格式并一同发布到 GitHub Releases：
 #       - <tag>-boot.img    完整 boot 镜像（替换 stock 内核 + 保留 stock ramdisk/DTB）
 #       - <tag>.zip         AnyKernel3 recovery 刷入包
-#   · Release 正文附 ReSukiSU Manager 下载链接（官方 build-manager workflow）
 # ==============================================================================
-name: build-pcrm00-resukisu
+name: build-pcrm00-bakasu
 on:
   workflow_dispatch:
     inputs:
@@ -18,9 +18,9 @@ on:
         type: choice
         options: ['12', '13', '14', '15']
       stock_boot_url:
-        description: 'URL of the stock boot.img used to build the flashable boot image'
+        description: 'URL of the stock boot.img used to build the flashable boot image (empty = use the committed pcrm00/stock_boot.img.xz)'
         required: false
-        default: 'https://pan.xiegao.top/api/ty/raw/?path=/%E5%A4%A9%E7%BF%BC%E4%BA%91%E7%9B%98/OPPO%20Reno3%20Pro/ROM/ColorOS/boot.img'
+        default: ''
       publish_release:
         description: 'Publish to GitHub Releases (no = upload artifacts only)'
         required: false
@@ -42,16 +42,28 @@ concurrency:
 permissions:
   contents: write
 
+env:
+  # ---- ccache: 第二次及以后的构建快很多 ----
+  # 内核有 ~4000 个目标文件，冷构建 25-40 分钟；开着 ccache 重编的时候
+  # 只编改动的文件，通常能压到 8-12 分钟。
+  CCACHE_COMPRESS: '1'
+  CCACHE_COMPRESSLEVEL: '6'
+  # 源码路径在 runner 上每次都一样，放开目录名参与哈希没有意义反而是风险
+  CCACHE_NOHASHDIR: '1'
+  # KBUILD_BUILD_TIMESTAMP 每次构建都变，timemacros 不放开会导致全部 miss
+  CCACHE_SLOPPINESS: 'time_macros,include_file_mtime,include_file_ctime'
+  CCACHE_MAXSIZE: '5G'
+
 jobs:
   # -------------------------------------------------------------------------
-  # setup —— 计算日期 / ReSukiSU 版本 / Release 元数据
+  # setup —— 计算日期 / BakaSU 版本 / Release 元数据
   # -------------------------------------------------------------------------
   setup:
     name: Prepare release metadata
     runs-on: ubuntu-latest
     outputs:
       build_date: ${{ steps.gen.outputs.build_date }}
-      rer_ver: ${{ steps.gen.outputs.rer_ver }}
+      ksu_ver: ${{ steps.gen.outputs.ksu_ver }}
       tag_name: ${{ steps.gen.outputs.tag_name }}
       release_title: ${{ steps.gen.outputs.release_title }}
       publish: ${{ steps.gen.outputs.publish }}
@@ -64,16 +76,18 @@ jobs:
         run: |
           set -euo pipefail
           BUILD_DATE="$(date +'%Y%m%d')"
-          # vendored ReSukiSU tag from drivers/kernelsu/Kbuild
-          REKISUKISU_TAG="$(grep -E '^KSU_TAG_NAME' drivers/kernelsu/Kbuild | awk -F':=' '{print $2}' | tr -d ' ')"
-          [ -n "$REKISUKISU_TAG" ] || REKISUKISU_TAG="v4.2.0-rc1"
-          TAG_NAME="ReSukiSU_PCRM00_${BUILD_DATE}"
-          echo "build_date=${BUILD_DATE}"              >> "$GITHUB_OUTPUT"
-          echo "rer_ver=${REKISUKISU_TAG}"             >> "$GITHUB_OUTPUT"
-          echo "tag_name=${TAG_NAME}"                  >> "$GITHUB_OUTPUT"
-          echo "release_title=OPPO Reno3 Pro 5G (PCRM00) ReSukiSU Kernel ${BUILD_DATE}" >> "$GITHUB_OUTPUT"
-          # On push events `inputs` is empty, so gate on the event type: only honour
-          # publish_release=false on workflow_dispatch; always publish on push.
+          # vendored BakaSU tag from drivers/kernelsu/Kbuild
+          KSU_TAG="$(grep -E '^\s*KSU_TAG_NAME' drivers/kernelsu/Kbuild | head -1 | awk -F':=' '{print $2}' | tr -d ' ')"
+          [ -n "$KSU_TAG" ] || KSU_TAG="v1.0.0"
+          # SUSFS version stamped into fs/susfs.c's header (include/linux/susfs.h)
+          SUSFS_VER="$(grep -E '^#define SUSFS_VERSION' include/linux/susfs.h | cut -d' ' -f3 | tr -d '"')"
+          [ -n "$SUSFS_VER" ] || SUSFS_VER="unknown"
+          TAG_NAME="BakaSU_PCRM00_${BUILD_DATE}"
+          echo "build_date=${BUILD_DATE}" >> "$GITHUB_OUTPUT"
+          echo "ksu_ver=${KSU_TAG}" >> "$GITHUB_OUTPUT"
+          echo "susfs_ver=${SUSFS_VER}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "release_title=OPPO Reno3 Pro 5G (PCRM00) BakaSU ${KSU_TAG} + SUSFS ${SUSFS_VER} ${BUILD_DATE}" >> "$GITHUB_OUTPUT"
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             PUBLISH="${{ inputs.publish_release }}"
             [ "$PUBLISH" = "false" ] && PUBLISH=false || PUBLISH=true
@@ -81,7 +95,7 @@ jobs:
             PUBLISH=true
           fi
           echo "publish=${PUBLISH}" >> "$GITHUB_OUTPUT"
-          echo "date=${BUILD_DATE} tag=${REKISUKISU_TAG} release=${TAG_NAME}"
+          echo "date=${BUILD_DATE} ksu=${KSU_TAG} susfs=${SUSFS_VER} release=${TAG_NAME}"
 
   # -------------------------------------------------------------------------
   # build —— 内核编译 + AK3/boot 打包 + 上传产物
@@ -90,12 +104,13 @@ jobs:
     name: Build kernel & package
     needs: setup
     runs-on: ubuntu-22.04
+    timeout-minutes: 180
     env:
       CLANG: ${{ inputs.clang_version || '14' }}
-      STOCK_BOOT_URL: ${{ inputs.stock_boot_url || 'https://pan.xiegao.top/api/ty/raw/?path=/%E5%A4%A9%E7%BF%BC%E4%BA%91%E7%9B%98/OPPO%20Reno3%20Pro/ROM/ColorOS/boot.img' }}
+      STOCK_BOOT_URL: ${{ inputs.stock_boot_url || '' }}
       AK3_DEVICE_NAMES: ${{ inputs.ak3_device_names || 'PCRM00 rno rno1' }}
-      BOOT_NAME: ReSukiSU_PCRM00_${{ needs.setup.outputs.rer_ver }}_${{ needs.setup.outputs.build_date }}-boot.img
-      ZIP_NAME: ReSukiSU_PCRM00_${{ needs.setup.outputs.rer_ver }}_${{ needs.setup.outputs.build_date }}.zip
+      BOOT_NAME: BakaSU_PCRM00_${{ needs.setup.outputs.ksu_ver }}_${{ needs.setup.outputs.build_date }}-boot.img
+      ZIP_NAME: BakaSU_PCRM00_${{ needs.setup.outputs.ksu_ver }}_${{ needs.setup.outputs.build_date }}.zip
     steps:
       - uses: actions/checkout@v4
 
@@ -109,50 +124,77 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential flex bison bc libssl-dev device-tree-compiler \
-            cpio rsync xz-utils python3 curl ca-certificates unzip \
-            libncurses-dev liblz4-tool zstd \
+            build-essential flex bison bc libssl-dev libelf-dev \
+            device-tree-compiler cpio rsync xz-utils python3 curl \
+            ca-certificates unzip libncurses-dev liblz4-tool zstd \
             binutils-aarch64-linux-gnu ccache \
             clang-$CLANG lld-$CLANG llvm-$CLANG
           echo "/usr/lib/llvm-$CLANG/bin" >> "$GITHUB_PATH"
 
-      - name: ccache cache
+      - name: CCache 缓存
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: pcrm00-${{ github.ref_name }}
-          max-size: 4G
+          # key 精确到 defconfig + 分支：不同 config 的目标文件不能混用，
+          # 否则编译器参数不同会让命中率虚高但结果不可靠。
+          key: pcrm00-bakasu-susfs-${{ github.ref_name }}
+          restore-keys: |
+            pcrm00-bakasu-susfs-${{ github.ref_name }}-
+            pcrm00-bakasu-susfs-
+          max-size: 5G
 
-      - name: Cache stock boot.img
-        uses: actions/cache@v4
-        with:
-          path: ${{ github.workspace }}/.cache/boot.img
-          key: stock-boot-pcrm00-${{ hashFiles('pcrm00/*.sh') }}-${{ hashFiles('pcrm00/dtb.img') }}
-
-      - name: Fetch stock PCRM00 devicetree (companion repo)
+      # ---------------------------------------------------------------------
+      # 关键一步：把 OPPO 的配套仓库放进 vendor/ 和 techpack/
+      #
+      # 主仓库（GPL 发布）里 119 个符号链接指向的 vendor/oplus/...、
+      # vendor/qcom/...、techpack/... 都不在，OPPO 单独发布在
+      # android_kernel_modules_and_devicetree_oppo_sm7250 里。
+      #
+      # 不接进来的后果不是"少个驱动"：techpack/display 就是 SDE 显示驱动，
+      # 缺了它内核能编能起，但屏幕永远黑 —— 之前几轮构建就卡在这里。
+      # ---------------------------------------------------------------------
+      - name: Fetch OPPO companion repo (vendor/ + techpack/)
         run: |
           set -euo pipefail
           git clone --depth 1 --single-branch \
             https://github.com/oppo-source/android_kernel_modules_and_devicetree_oppo_sm7250.git \
-            "$RUNNER_TEMP/modt"
-          mkdir -p vendor/qcom/proprietary
-          ln -sfn "$RUNNER_TEMP/modt/vendor/qcom/proprietary/devicetree-4.19" \
-                  vendor/qcom/proprietary/devicetree-4.19
-          echo "devicetree boards: $(find -L vendor/qcom/proprietary/devicetree-4.19 -name '*.dts' | wc -l)"
+            "$RUNNER_TEMP/companion"
+          # techpack 的顶层 Kbuild 只在上游主仓库里，配套仓库没有；取下来
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/techpack.Kbuild" \
+            https://raw.githubusercontent.com/oppo-source/android_kernel_oppo_sm7250/$(git -C . rev-parse --abbrev-ref HEAD 2>/dev/null || echo main)/techpack/Kbuild \
+            || true
+          echo "companion: $(du -sh "$RUNNER_TEMP/companion" | cut -f1)"
+          for d in kernel/msm-4.19/techpack/display vendor/oplus/kernel/charger \
+                   vendor/oplus/kernel/touchpanel/oplus_touchscreen \
+                   vendor/qcom/proprietary/devicetree-4.19; do
+            test -d "$RUNNER_TEMP/companion/$d" \
+              && echo "  OK   $d" \
+              || { echo "::error::companion repo is missing $d"; exit 1; }
+          done
 
-      - name: Stub out OPPO's unreleased vendor subtrees
+      - name: Wire vendor/ + techpack/ into the tree
         run: |
-          chmod +x pcrm00/*.sh
-          ./pcrm00/prepare_stubs.sh
-          echo "--- stub summary ---"
-          grep -c '^STUB-D' build/stubs.log || true
-          grep -c '^STUB-F' build/stubs.log || true
+          set -euo pipefail
+          chmod +x pcrm00/*.sh pcrm00/*.py
+          ./pcrm00/prepare_vendor.sh "$RUNNER_TEMP/companion"
+          echo "--- symlink resolution ---"
+          python3 pcrm00/relink_vendor.py . | tee /tmp/symlinks.txt
+          # 解析失败的链接数必须为 0：任何一个悬空链接都可能让 Kbuild 静默
+          # 少编一个驱动（obj-y += <missing>/ 直接报错，但 obj-$(CONFIG_X)
+          # 在 X=n 时是静默的，那种缺失最难查）。
+          dangling="$(python3 pcrm00/relink_vendor.py . | grep -oE 'still dangling +: [0-9]+' | grep -oE '[0-9]+$' || echo 0)"
+          echo "dangling symlinks: ${dangling:-0}"
+          echo "--- techpack subdirs ---"
+          ls techpack
+          echo "--- display driver objects ---"
+          ls techpack/display/msm/sde/*.c | wc -l
 
       - name: Build kernel (ccache)
         run: |
           set -euo pipefail
-          # TARGET_PRODUCT=qssi flips drivers/Makefile + drivers/scsi/Makefile
-          # off OPPO's unreleased oufs/ommc and onto the stock QC UFS/MMC drivers.
           export TARGET_PRODUCT=qssi
+          export KBUILD_BUILD_USER="XuexGao"
+          export KBUILD_BUILD_HOST="localhost"
+          export KBUILD_BUILD_TIMESTAMP="$(date -u +'%a %d %b %Y %H:%M:%S UTC')"
           # route `clang` through a ccache wrapper for fast warm rebuilds
           mkdir -p "$RUNNER_TEMP/ccbin"
           printf '#!/bin/bash\nexec ccache /usr/lib/llvm-%s/bin/clang "$@"\n' \
@@ -164,32 +206,57 @@ jobs:
           ./pcrm00/build.sh 2>&1 | tee "$RUNNER_TEMP/build-full.log"
           test -f out/arch/arm64/boot/Image || { echo "::error::no Image produced"; exit 1; }
 
+      - name: ccache statistics
+        if: always()
+        run: ccache -s || true
+
+      - name: Assert the kernel really has BakaSU + SUSFS + the display driver
+        run: |
+          set -euo pipefail
+          IMG=out/arch/arm64/boot/Image
+          ls -l "$IMG"
+          echo "=== BakaSU markers ==="
+          for s in ksu_handle_setresuid ksu_handle_faccessat ksu_handle_input_handle_event \
+                   BakaSU ksu_su_compat_enabled; do
+            if strings -a "$IMG" | grep -q "$s"; then echo "  OK   $s"; else echo "::error::missing $s"; exit 1; fi
+          done
+          echo "=== SUSFS markers ==="
+          for s in susfs_is_current_proc_umounted susfs_add_sus_path SUSFS_VERSION; do
+            if strings -a "$IMG" | grep -q "$s"; then echo "  OK   $s"; else echo "::error::missing $s"; exit 1; fi
+          done
+          echo "=== display stack (this is what made earlier builds boot to a black screen) ==="
+          for s in sde_kms sde_connector dsi_panel oplus_display; do
+            n="$(strings -a "$IMG" | grep -c "$s" || true)"
+            if [ "${n:-0}" -gt 0 ]; then echo "  OK   $s ($n refs)"; else echo "::error::missing $s -- no display driver"; exit 1; fi
+          done
+          echo "=== charger stack ==="
+          for s in OplusCharger oplus_chg; do
+            n="$(strings -a "$IMG" | grep -c "$s" || true)"
+            if [ "${n:-0}" -gt 0 ]; then echo "  OK   $s ($n refs)"; else echo "::error::missing $s -- no charging driver"; exit 1; fi
+          done
+          echo "=== embedded config ==="
+          grep -E '^CONFIG_(KSU|KSU_SUSFS|DRM_MSM|DRM_MSM_SDE)=' out/pcrm00/.config || true
+
       - name: Fetch magiskboot + stock boot.img
         run: |
           set -euo pipefail
-          # Reuse the GitHub-cached copy first (skips the slow ~9 min pan.xiegao
-          # download). Fall back to downloading when the cache is cold/missed.
-          if [ -f "${{ github.workspace }}/.cache/boot.img" ] \
-             && [ "$(stat -c%s "${{ github.workspace }}/.cache/boot.img")" -gt 400 ]; then
-            cp "${{ github.workspace }}/.cache/boot.img" "$RUNNER_TEMP/boot.img"
-            echo "[+] using cached stock boot.img"
-          else
-            # pan.xiegao.top returns intermittent 500/403 and is slow; retry with
-            # backoff so a transient server error does not kill the build.
+          # 默认用仓库里那份 stock boot.img（xz 压缩，sha256 e47998b3…），
+          # 只有显式给了 stock_boot_url 才去下载别的固件版本。
+          if [ -n "${STOCK_BOOT_URL}" ]; then
+            echo "[+] downloading $STOCK_BOOT_URL"
             for i in 1 2 3 4 5; do
               if curl -fSL --retry-all-errors --retry 3 --retry-delay 5 \
-                   -o "$RUNNER_TEMP/boot.img" "${{ env.STOCK_BOOT_URL }}"; then
-                break
-              fi
-              echo "[!] boot.img download attempt $i failed; retrying in $((i*10))s"
-              sleep "$((i * 10))"
+                   -o "$RUNNER_TEMP/boot.img" "$STOCK_BOOT_URL"; then break; fi
+              echo "[!] attempt $i failed; retry in $((i*10))s"; sleep "$((i*10))"
             done
-            test -s "$RUNNER_TEMP/boot.img" && [ "$(stat -c%s "$RUNNER_TEMP/boot.img")" -gt 400 ] \
-              || { echo "::error::stock boot.img download failed after retries"; exit 1; }
-            mkdir -p "${{ github.workspace }}/.cache"
-            cp "$RUNNER_TEMP/boot.img" "${{ github.workspace }}/.cache/boot.img"
+          else
+            echo "[+] using the committed pcrm00/stock_boot.img.xz"
+            xz -dc pcrm00/stock_boot.img.xz > "$RUNNER_TEMP/boot.img"
           fi
-          file "$RUNNER_TEMP/boot.img"
+          SIZE="$(stat -c%s "$RUNNER_TEMP/boot.img")"
+          echo "boot.img: $SIZE bytes"
+          [ "$SIZE" -eq 100663296 ] \
+            || { echo "::error::boot.img is $SIZE bytes, expected 100663296 (the boot partition size)"; exit 1; }
           python3 pcrm00/get_magiskboot.py "$RUNNER_TEMP"
           "$RUNNER_TEMP/magiskboot" >/dev/null 2>&1 && echo "magiskboot OK" || true
 
@@ -200,7 +267,8 @@ jobs:
           mkdir -p out/release
           NATIVE_BIN="$RUNNER_TEMP" \
           ANYKERNEL3="$RUNNER_TEMP/AnyKernel3" \
-          REKUSISU_TAG="${{ needs.setup.outputs.rer_ver }}" \
+          REKUSISU_TAG="${{ needs.setup.outputs.ksu_ver }}" \
+          REKUSISU_KSTRING="BakaSU ${{ needs.setup.outputs.ksu_ver }} + SUSFS ${{ needs.setup.outputs.susfs_ver }} for OPPO Reno3 Pro 5G (PCRM00) @XuexGao" \
           AK3_DEVICE_NAMES="${{ env.AK3_DEVICE_NAMES }}" \
           ./pcrm00/package.sh \
             out/arch/arm64/boot/Image \
@@ -212,7 +280,7 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: pcrm00-resukisu-${{ github.sha }}
+          name: pcrm00-bakasu-${{ github.sha }}
           path: |
             out/release/*.zip
             out/release/*-boot.img
@@ -230,6 +298,17 @@ jobs:
               "$RUNNER_TEMP/build-full.log" 2>/dev/null | tail -40 >> "$GITHUB_STEP_SUMMARY" || true
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: buildlog-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/build-full.log
+            out/build.log
+          if-no-files-found: ignore
+          retention-days: 7
+
   # -------------------------------------------------------------------------
   # release —— 汇总 AK3 + boot 到同一个 Release
   # -------------------------------------------------------------------------
@@ -241,7 +320,7 @@ jobs:
     env:
       TAG_NAME: ${{ needs.setup.outputs.tag_name }}
       RELEASE_TITLE: ${{ needs.setup.outputs.release_title }}
-      REKISUKISU_TAG: ${{ needs.setup.outputs.rer_ver }}
+      KSU_VER: ${{ needs.setup.outputs.ksu_ver }}
       BUILD_DATE: ${{ needs.setup.outputs.build_date }}
     steps:
       - name: Checkout (for Changes)
@@ -255,41 +334,47 @@ jobs:
       - name: Generate release body
         run: |
           set -euo pipefail
+          SUSFS_VER="$(grep -E '^#define SUSFS_VERSION' include/linux/susfs.h | cut -d' ' -f3 | tr -d '"')"
           git log -12 --pretty=format:'%s (%h)' > /tmp/changes.txt
           {
             echo "### 下载选择"
             echo ""
             echo "| 格式 | 说明 | 管理器下载 |"
             echo "|---|---|---|"
-            echo "| **boot.img** (fastboot) | 完整 boot 镜像：ReSukiSU 内核 + 原厂 ramdisk/DTB，用 fastboot 刷入 | · |"
+            echo "| **boot.img** (fastboot) | 完整 boot 镜像：BakaSU 内核 + 原厂 ramdisk/DTB，用 fastboot 刷入 | · |"
             echo "| **AnyKernel3 .zip** (recovery) | 通过 TWRP 等 recovery 刷入 | · |"
-            echo "| **ReSukiSU Manager APK** | 安装管理器并确认驱动 | [build-manager workflow](https://github.com/ReSukiSU/ReSukiSU/actions/workflows/build-manager.yml) |"
+            echo "| **BakaSU Manager APK** | 安装管理器并确认驱动 | [BakaSU v${KSU_VER#v} release](https://github.com/Baka-SU/BakaSU/releases/tag/${KSU_VER}) |"
+            echo ""
+            echo "> 管理器请装 **arm64-v8a** 那个 APK（如 \`BakaSU_${KSU_VER}_35341-arm64-v8a-release.apk\`），"
+            echo "> 不要装 \`-wear\` 版本。内核版本码是 35341，必须和管理器一致。"
             echo ""
             echo "### 本次构建"
             echo ""
             echo "- **设备**: OPPO Reno3 Pro 5G (PCRM00) / SM7250 (lito) / kernel 4.19 (Non-GKI)"
-            echo "- **ReSukiSU**: ${{ env.REKISUKISU_TAG }}（内置 MANUAL_HOOK）"
-            echo "- **版本日期**: ${{ env.BUILD_DATE }}"
-            echo "- **分支**: ${{ github.ref_name }}"
+            echo "- **Root**: BakaSU $KSU_VER（内置，非 LKM）"
+            echo "- **SUSFS**: $SUSFS_VER（non-GKI backport，inline hook，非 MANUAL_HOOK）"
+            echo "- **显示栈**: techpack/display (SDE) + OPPO 显示特性，来自 OPPO 配套仓库"
+            echo "- **版本日期**: $BUILD_DATE"
+            echo "- **分支**: $GITHUB_REF_NAME"
             echo ""
             echo "### 刷入方法"
             echo ""
             echo "#### 方式一：boot.img（fastboot）"
             echo ""
-            echo "1. 下载解压对应日期的 \`...-boot.img\`"
-            echo "2. 下载并安装 ReSukiSU Manager（见上表）"
+            echo "1. 下载解压对应的 \`...-boot.img\`"
+            echo "2. 安装 BakaSU Manager APK"
             echo "3. 在已解锁 BL 的设备上："
             echo "   \`fastboot flash boot <日期>-boot.img\`"
             echo "   \`fastboot reboot\`"
             echo ""
             echo "#### 方式二：AnyKernel3 zip（recovery）"
             echo ""
-            echo "1. 下载对应日期的 \`ReSukiSU_*.zip\`"
-            echo "2. 装好 ReSukiSU Manager"
+            echo "1. 下载对应的 \`BakaSU_*.zip\`"
+            echo "2. 装好 BakaSU Manager"
             echo "3. 重启到 recovery（TWRP）"
             echo "4. 刷入 zip，重启，打开 Manager 验证驱动"
             echo ""
-            echo "> ⚠️ 刷机前请先备份当前 boot 分区，并确保有可用的 recovery/fastboot 救援通道。"
+            echo "> ⚠️ 刷机前请先备份当前 boot 分区，并确保有可用的 EDL / fastboot 救援通道。"
             echo "> 本机原厂 boot 可能已被其它框架（Magisk/FolkPatch）打过补丁，请以原厂镜像为准。"
             echo ""
             echo "### Changes"

@@ -189,12 +189,24 @@ endif
 #ifdef OPLUS_FEATURE_POWERINFO_STANDBY
 inner_mk_path := $(abspath $(lastword $(MAKEFILE_LIST)))
 inner_mk_dir := $(shell dirname $(inner_mk_path))
-inner_dir := $(wildcard $(inner_mk_dir)/../vendor/oplus/kernel/*/oplus_wakelock_profiler.h)
-inner_wakelock_dir := $(shell echo $(inner_dir) | awk -F '/' '{ print $$(NF-1) }')
+# pcrm00: upstream assumes the kernel lives at <android>/kernel/msm-4.19/, so it
+# reaches the vendor tree as $(inner_mk_dir)/../vendor and links back into
+# $(inner_mk_dir)/../kernel/msm-4.19/... . This repository flattened the kernel
+# to the repository root, so resolve both roots explicitly rather than
+# hardcoding the upstream depth (which would silently point at /vendor).
+ifeq ($(wildcard $(inner_mk_dir)/kernel/msm-4.19),)
+  inner_kernel_root := $(inner_mk_dir)
+  inner_vendor_root := $(if $(wildcard $(inner_mk_dir)/vendor),$(inner_mk_dir)/vendor,$(inner_mk_dir)/../vendor)
+else
+  inner_kernel_root := $(inner_mk_dir)/kernel/msm-4.19
+  inner_vendor_root := $(inner_mk_dir)/../vendor
+endif
+inner_dir := $(wildcard $(inner_vendor_root)/oplus/kernel/*/oplus_wakelock_profiler.h)
+inner_wakelock_dir := $(if $(inner_dir),$(notdir $(patsubst %/,%,$(dir $(firstword $(inner_dir))))),)
 ifneq ($(inner_wakelock_dir),)
 $(warning "ln the wakelock_profiler_h,mk is $(inner_mk_dir),dir is $(inner_dir), wakelock_dir is $(inner_wakelock_dir)")
-$(shell ln -sf $(inner_mk_dir)/../vendor/oplus/kernel/$(inner_wakelock_dir) $(inner_mk_dir)/../kernel/msm-4.19/drivers/soc/oplus/owakelock)
-$(shell ln -sf $(inner_mk_dir)/../vendor/oplus/kernel/$(inner_wakelock_dir)/oplus_wakelock_profiler.h $(inner_mk_dir)/../kernel/msm-4.19/include/soc/oplus/oplus_wakelock_profiler.h)
+$(shell ln -sfn $(inner_vendor_root)/oplus/kernel/$(inner_wakelock_dir) $(inner_kernel_root)/drivers/soc/oplus/owakelock)
+$(shell ln -sfn $(inner_vendor_root)/oplus/kernel/$(inner_wakelock_dir)/oplus_wakelock_profiler.h $(inner_kernel_root)/include/soc/oplus/oplus_wakelock_profiler.h)
 else
 $(warning "ln the wakelock_profiler_h fail, mkis $(inner_mk_dir), dir is $(inner_dir), wakelock_dir is $(inner_wakelock_dir)")
 endif

@@ -156,3 +156,9 @@ net/oplus_modules
 /out/
 /build/stubs.log
 !pcrm00/stock_boot.img.xz
+
+# --- pcrm00 / BakaSU additions ---
+# vendor/ and techpack/ are fetched by pcrm00/prepare_vendor.sh in CI, never committed.
+/vendor/
+/build/vendor.log
+!pcrm00/

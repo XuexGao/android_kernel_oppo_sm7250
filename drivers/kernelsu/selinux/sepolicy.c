@@ -4,6 +4,7 @@
 #include <linux/version.h>
 #include <linux/vmalloc.h>
 #include <linux/mutex.h>
+#include <linux/rcupdate.h>
 
 #include "ss/avtab.h"
 #include "ss/constraint.h"
@@ -17,6 +18,11 @@
 #include "klog.h" // IWYU pragma: keep
 #include "ss/symtab.h"
 #include "compat/kernel_compat.h" // Add check Huawei Device
+
+#ifdef CONFIG_KSU_SUSFS
+extern int susfs_add_sus_avd_allowed_by_type(u32 s_type, u32 t_type, u32 c_type, u32 orig_avd_allowed);
+extern int susfs_add_sus_type(const char *secctx, u32 type_value);
+#endif // #ifdef CONFIG_KSU_SUSFS
 
 #define KSU_SUPPORT_ADD_TYPE
 
@@ -57,6 +63,15 @@ static void add_typeattribute_raw(struct policydb *db, struct type_datum *type, 
 
 static bool add_typeattribute(struct policydb *db, const char *type, const char *attr);
 
+struct ksu_original_symbols {
+    const struct policydb *policy;
+    u32 generation;
+    u32 limits[SYM_NUM];
+    struct rcu_head rcu;
+};
+
+static struct ksu_original_symbols __rcu *ksu_original_symbols;
+
 //////////////////////////////////////////////////////
 // Implementation
 //////////////////////////////////////////////////////
@@ -78,14 +93,9 @@ static bool add_typeattribute(struct policydb *db, const char *type, const char 
 #define ksu_hashtab_for_each(htab, cur) ksu_hash_for_each(htab->htable, htab->size, cur)
 #endif
 
-// symtab_search is introduced on 5.9.0:
-// https://elixir.bootlin.com/linux/v5.9-rc1/source/security/selinux/ss/symtab.h
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 9, 0) && !defined(KSU_COMPAT_HAS_SYMTAB_SEARCH)
-#define symtab_search(s, name) hashtab_search((s)->table, name)
-#define symtab_insert(s, name, datum) hashtab_insert((s)->table, name, datum)
-#endif
+// symtab_search / symtab_insert move to kernel_compat.h
 
-#define avtab_for_each(avtab, cur) ksu_hash_for_each(avtab.htable, avtab.nslot, cur);
+#define avtab_for_each(avtab, cur) ksu_hash_for_each(avtab.htable, avtab.nslot, cur)
 
 static struct avtab_node *get_avtab_node(struct policydb *db, struct avtab_key *key,
                                          struct avtab_extended_perms *xperms)
@@ -126,12 +136,12 @@ static struct avtab_node *get_avtab_node(struct policydb *db, struct avtab_key *
         if (!node)
             return NULL;
 
+        // extra size: add_type() can grow policy without updating db->len
         int grow_size = sizeof(struct avtab_key);
         grow_size += sizeof(struct avtab_datum);
         if (key->specified & AVTAB_XPERMS) {
-            grow_size += sizeof(u8);
-            grow_size += sizeof(u8);
-            grow_size += sizeof(u32) * ARRAY_SIZE(avdatum.u.xperms->perms.p);
+            grow_size += sizeof(avdatum.u.xperms->specified) + sizeof(avdatum.u.xperms->driver) +
+                         sizeof(avdatum.u.xperms->perms.p);
         }
         db->len += grow_size;
     }
@@ -154,7 +164,9 @@ static bool remove_avtab_node(struct policydb *db, struct avtab_node *node)
 {
     int i;
     int ret;
-    int shrink_size = sizeof(struct avtab_key) + sizeof(struct avtab_datum);
+    // https://github.com/torvalds/linux/blob/v6.1/security/selinux/ss/avtab.c#L619
+    int shrink_size = sizeof(node->key.source_type) + sizeof(node->key.target_type) + sizeof(node->key.target_class) +
+                      sizeof(node->key.specified);
     struct avtab removed = {};
     struct avtab_node *n;
     struct avtab_node *prev;
@@ -181,9 +193,13 @@ static bool remove_avtab_node(struct policydb *db, struct avtab_node *node)
             if (db->te_avtab.nel > 0)
                 db->te_avtab.nel--;
 
-            if ((n->key.specified & AVTAB_XPERMS) && n->datum.u.xperms) {
-                shrink_size += sizeof(u8) + sizeof(u8) + sizeof(u32) * ARRAY_SIZE(n->datum.u.xperms->perms.p);
-            }
+            if (n->key.specified & AVTAB_XPERMS)
+                // specified and driver are u8, perms.p holds 8 u32s
+                shrink_size += sizeof(n->datum.u.xperms->specified) + sizeof(n->datum.u.xperms->driver) +
+                               sizeof(n->datum.u.xperms->perms.p);
+            else
+                // data is u32
+                shrink_size += sizeof(n->datum.u.data);
             n->next = NULL;
             removed.htable[0] = n;
             removed.nel = 1;
@@ -337,6 +353,10 @@ static bool add_rule_raw(struct policydb *db, struct type_datum *src, struct typ
                 return false;
         }
 
+#ifdef CONFIG_KSU_SUSFS
+        susfs_add_sus_avd_allowed_by_type(src->value, tgt->value, cls->value, node->datum.u.data);
+#endif // #ifdef CONFIG_KSU_SUSFS
+
         if (invert) {
             if (perm)
                 node->datum.u.data &= ~(1U << (perm->value - 1));
@@ -432,14 +452,9 @@ static void add_xperm_rule_raw(struct policydb *db, struct type_datum *src, stru
         }
         datum = &node->datum;
 
-        if (datum->u.xperms == NULL) {
-            datum->u.xperms = (struct avtab_extended_perms *)(kzalloc(sizeof(xperms), GFP_KERNEL));
-            if (!datum->u.xperms) {
-                pr_err("alloc xperms failed\n");
-                return;
-            }
-            memcpy(datum->u.xperms, &xperms, sizeof(xperms));
-        }
+        // Allow updating permission bits of existing xperms
+        for (i = 0; i < ARRAY_SIZE(xperms.perms.p); i++)
+            datum->u.xperms->perms.p[i] |= xperms.perms.p[i];
     }
 }
 
@@ -765,6 +780,9 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
         ebitmap_set_bit(&db->role_val_to_struct[i]->types, value - 1, 1);
     }
 
+#ifdef CONFIG_KSU_SUSFS
+    susfs_add_sus_type(type_name, type->value);
+#endif // #ifdef CONFIG_KSU_SUSFS
     return true;
 
     // safe? because only huawei do this fucking things
@@ -1045,6 +1063,134 @@ bool ksu_exists(struct policydb *db, const char *type)
     return symtab_search(&db->p_types, type) != NULL;
 }
 
+/* Writers hold the policy mutex or the legacy policy write lock. */
+static struct ksu_original_symbols *ksu_alloc_original_symbols(void)
+{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0) || defined(KSU_COMPAT_HAS_POLICY_MUTEX)
+    return kzalloc(sizeof(struct ksu_original_symbols), GFP_KERNEL);
+#else
+    return kzalloc(sizeof(struct ksu_original_symbols), GFP_ATOMIC);
+#endif
+}
+
+void ksu_publish_original_symbols(struct ksu_original_symbols *snapshot)
+{
+    struct ksu_original_symbols *old = rcu_dereference_protected(ksu_original_symbols, 1);
+
+    rcu_assign_pointer(ksu_original_symbols, snapshot);
+    if (old)
+        kfree_rcu(old, rcu);
+}
+
+struct ksu_original_symbols *ksu_prepare_original_symbols(struct policydb *db, struct policydb *orig_db,
+                                                          u32 policy_generation)
+{
+    struct ksu_original_symbols *snapshot;
+
+    if (!db || !orig_db || !policy_generation || !orig_db->p_types.nprim || !orig_db->p_roles.nprim ||
+        !orig_db->p_users.nprim || orig_db->p_types.nprim > db->p_types.nprim ||
+        orig_db->p_roles.nprim > db->p_roles.nprim || orig_db->p_users.nprim > db->p_users.nprim)
+        return NULL;
+
+    snapshot = ksu_alloc_original_symbols();
+    if (!snapshot)
+        return NULL;
+
+    snapshot->policy = db;
+    snapshot->generation = policy_generation;
+    snapshot->limits[SYM_TYPES] = orig_db->p_types.nprim;
+    snapshot->limits[SYM_ROLES] = orig_db->p_roles.nprim;
+    snapshot->limits[SYM_USERS] = orig_db->p_users.nprim;
+    return snapshot;
+}
+
+struct ksu_original_symbols *ksu_advance_original_symbols(struct policydb *db, struct policydb *old_db,
+                                                          u32 old_policy_generation, u32 policy_generation)
+{
+    struct ksu_original_symbols *snapshot, *old;
+
+    if (!db || !old_db || !old_policy_generation || !policy_generation)
+        return NULL;
+
+    /* Policy writers are serialized by the caller's policy lock. */
+    old = rcu_dereference_protected(ksu_original_symbols, 1);
+    if (!old || old->policy != old_db || old->generation != old_policy_generation ||
+        db->p_types.nprim < old->limits[SYM_TYPES] || db->p_roles.nprim < old->limits[SYM_ROLES] ||
+        db->p_users.nprim < old->limits[SYM_USERS])
+        return NULL;
+
+    snapshot = ksu_alloc_original_symbols();
+    if (!snapshot)
+        return NULL;
+    snapshot->policy = db;
+    snapshot->generation = policy_generation;
+    memcpy(snapshot->limits, old->limits, sizeof(snapshot->limits));
+    return snapshot;
+}
+
+// NOTE: This func is designed to provide same API with original KernelSU for other kernel modules
+// Some other kernel modules, e.g. YukiZygisk call this func to apply original_symbols changes
+// if we without this func, theirs calling will failed
+// and the selinux_hide side channel attack fix will became an joke
+bool ksu_advance_original_types(struct policydb *db, struct policydb *old_db, u32 old_policy_generation,
+                                u32 policy_generation)
+{
+    struct ksu_original_symbols *symbols =
+        ksu_advance_original_symbols(db, old_db, old_policy_generation, policy_generation);
+
+    if (symbols == NULL) {
+        return false;
+    }
+
+    ksu_publish_original_symbols(symbols);
+
+    return true;
+}
+
+/* The caller holds the policy's RCU read lock or legacy policy lock. */
+static int ksu_symbol_is_original(struct policydb *db, u32 policy_generation, u32 value, u32 sym)
+{
+    const struct ksu_original_symbols *snapshot;
+    u32 limit = 0;
+
+    rcu_read_lock();
+    snapshot = rcu_dereference(ksu_original_symbols);
+    if (snapshot && snapshot->policy == db && snapshot->generation == policy_generation)
+        limit = snapshot->limits[sym];
+    rcu_read_unlock();
+
+    if (!limit)
+        return -EAGAIN;
+    return value && value <= limit;
+}
+
+int ksu_type_is_original(struct policydb *db, u32 policy_generation, u32 type_value)
+{
+    return ksu_symbol_is_original(db, policy_generation, type_value, SYM_TYPES);
+}
+
+int ksu_role_is_original(struct policydb *db, u32 policy_generation, u32 role_value)
+{
+    return ksu_symbol_is_original(db, policy_generation, role_value, SYM_ROLES);
+}
+
+int ksu_user_is_original(struct policydb *db, u32 policy_generation, u32 user_value)
+{
+    return ksu_symbol_is_original(db, policy_generation, user_value, SYM_USERS);
+}
+
+/* Called after policy writers and SELinux hide hooks have been stopped. */
+void ksu_original_symbols_exit(void)
+{
+    struct ksu_original_symbols *snapshot;
+
+    snapshot = rcu_dereference_protected(ksu_original_symbols, 1);
+    rcu_assign_pointer(ksu_original_symbols, NULL);
+    synchronize_rcu();
+    kfree(snapshot);
+    /* Retired snapshots use kfree_rcu(), with no callback into module text. */
+}
+
 // Access vector rules
 bool ksu_allow(struct policydb *db, const char *src, const char *tgt, const char *cls, const char *perm)
 {
@@ -1151,12 +1297,17 @@ int ksu_dup_policydb(struct policydb *old_db, struct policydb *new_db)
     int len = 0;
 
     ksu_lock_sepolicy_legacy();
-    len = old_db->len;
+
+    // Some device policy db seems not marking type itself in type_attr_map_array
+    // policydb_read() adds each type to its own attribute map, so old_db->policydb.len may be smaller
+    // preserve one ebitmap entry for this condition to avoid trigger -EINVAL
+    len = old_db->len + (size_t)old_db->p_types.nprim * (sizeof(u32) + sizeof(u64));
+
     ksu_unlock_sepolicy_legacy();
 
     data = vmalloc(len);
     if (!data) {
-        pr_err("alloc policy len %d\n", len);
+        pr_err("alloc policy buffer len %d\n", len);
         ret = -ENOMEM;
         goto out_free_data;
     }
@@ -1171,6 +1322,7 @@ int ksu_dup_policydb(struct policydb *old_db, struct policydb *new_db)
         ksu_unlock_sepolicy_legacy();
         goto out_free_data;
     }
+    len -= fp.len;
     ksu_unlock_sepolicy_legacy();
 
     // https://android-review.googlesource.com/c/kernel/common/+/3009995
@@ -1204,7 +1356,7 @@ int ksu_dup_policydb(struct policydb *old_db, struct policydb *new_db)
         goto out_free_data;
     }
 
-    new_db->len = old_db->len;
+    new_db->len = len;
 
     vfree(data);
     ret = len;

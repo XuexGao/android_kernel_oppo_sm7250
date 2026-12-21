@@ -24,11 +24,6 @@ $(info -- $(REPO_NAME)/compat: kernel_write found)
 ccflags-y += -DKSU_OPTIONAL_KERNEL_WRITE
 endif
 
-ifeq ($(shell grep -q "int\s\+path_umount" $(srctree)/fs/namespace.c; echo $$?),0)
-$(info -- $(REPO_NAME)/compat: path_umount found)
-ccflags-y += -DKSU_HAS_PATH_UMOUNT
-endif
-
 ifeq ($(shell grep -q "inode_security_struct\s\+\*selinux_inode" $(srctree)/security/selinux/include/objsec.h; echo $$?),0)
 $(info -- $(REPO_NAME)/compat: selinux_inode found)
 ccflags-y += -DKSU_OPTIONAL_SELINUX_INODE
@@ -40,7 +35,7 @@ ccflags-y += -DKSU_OPTIONAL_SELINUX_CRED
 endif
 
 # seccomp_types.h was added in 6.7
-ifeq ($(shell grep -q "atomic_t\s\+filter_count" $(srctree)/include/linux/seccomp.h $(srctree)/include/linux/seccomp_types.h; echo $$?),0)
+ifeq ($(shell grep -q "atomic_t\s\+filter_count" $(srctree)/include/linux/seccomp.h $(srctree)/include/linux/seccomp_types.h 2>/dev/null; echo $$?),0)
 $(info -- $(REPO_NAME)/compat: seccomp_filter_count found)
 ccflags-y += -DKSU_OPTIONAL_SECCOMP_FILTER_CNT
 endif
@@ -77,9 +72,9 @@ $(info -- $(REPO_NAME)/compat: file_inode() found)
 ccflags-y += -DKSU_UL_HAS_FILE_INODE
 endif
 
-ifneq ($(shell grep -q __flush_dcache_area $(srctree)/arch/arm64/include/asm/cacheflush.h; echo $$?),0)
-$(info -- $(REPO_NAME)/compat: new dcahce flush found)
-ccflags-y += -DKSU_HAS_NEW_DCACHE_FLUSH
+ifneq ($(shell grep -q __flush_dcache_area $(srctree)/arch/arm64/include/asm/cacheflush.h 2>/dev/null; echo $$?),0)
+$(info -- $(REPO_NAME)/compat: __flush_dcache_area not found)
+ccflags-y += -DKSU_FLUSH_DCACHE_AREA_NOT_FOUND
 endif
 
 # Checks Samsung
@@ -110,7 +105,7 @@ endif
 # Function ns_get_path check
 # for kernel 3.19-
 # https://github.com/torvalds/linux/commit/e149ed2b805fefdccf7ccdfc19eca22fdd4514ac
-ifeq ($(shell grep -q "ns_get_path" $(srctree)/fs/nsfs.c; echo $$?),0)
+ifeq ($(shell grep -q "ns_get_path" $(srctree)/fs/nsfs.c 2>/dev/null; echo $$?),0)
 $(info -- $(REPO_NAME)/compat: ns_get_path found)
 ccflags-y += -DKSU_COMPAT_HAS_NS_GET_PATH
 endif
@@ -121,6 +116,12 @@ endif
 ifeq ($(shell grep -q "dentry_open.const struct path" $(srctree)/include/linux/fs.h; echo $$?),0)
 $(info -- $(REPO_NAME)/compat: modern dentry_open found)
 ccflags-y += -DKSU_COMPAT_HAS_MODERN_DENTRY_OPEN
+endif
+
+# Linux 6.11 renamed the arm64 compat syscall count and table declarations.
+ifeq ($(shell grep -q "__NR_compat32_syscalls" $(srctree)/arch/arm64/kernel/sys32.c 2>/dev/null; echo $$?),0)
+$(info -- $(REPO_NAME)/compat: found __NR_compat32_syscalls)
+ccflags-y += -DKSU_COMPAT_HAS_NR_COMPAT32_SYSCALLS
 endif
 
 # UL, look for "ext4_unregister_sysfs" on fs/ext4
@@ -221,12 +222,12 @@ $(info -- $(REPO_NAME)/compat: found sidtab as reference)
 ccflags-y += -DKSU_COMPAT_SIDTAB_AS_REFERENCE
 endif
 
-ifeq ($(shell grep -q "hlist_head" $(srctree)/include/linux/lsm_hooks.h; echo $$?),0)
+ifeq ($(shell grep -q "hlist_head" $(srctree)/include/linux/lsm_hooks.h 2>/dev/null; echo $$?),0)
 $(info -- $(REPO_NAME)/compat: found hlist in security_hook_list)
 ccflags-y += -DKSU_COMPAT_HLIST_FOR_SECURITY_HOOK_LIST
 endif
 
-ifeq ($(shell grep -F -q "int (*setprocattr)(const char *name, void *value, size_t size);" $(srctree)/include/linux/lsm_hooks.h; echo $$?),0)
+ifeq ($(shell grep -F -q "int (*setprocattr)(const char *name, void *value, size_t size);" $(srctree)/include/linux/lsm_hooks.h 2>/dev/null; echo $$?),0)
 $(info -- $(REPO_NAME)/compat: found new setprocattr prototype)
 ccflags-y += -DKSU_COMPAT_SETPROCATTR_USE_NEW_PROTOTYPE
 endif
@@ -273,7 +274,7 @@ endif
 
 # https://github.com/torvalds/linux/commit/e20b043a6902ecb61c2c84355c3bae5149f391db
 # https://github.com/torvalds/linux/commit/b1d9e6b0646d0e5ee5d9050bd236b6c65d66faef
-ifeq ($(shell grep -q "security_add_hooks" $(srctree)/include/linux/lsm_hooks.h; echo $$?),0)
+ifeq ($(shell grep -q "security_add_hooks" $(srctree)/include/linux/lsm_hooks.h 2>/dev/null; echo $$?),0)
 $(info -- $(REPO_NAME)/compat: found security_add_hooks)
 ccflags-y += -DKSU_COMPAT_HAS_LIST_OF_LSM_HOOKS
 endif
@@ -301,4 +302,107 @@ $(info -- $(REPO_NAME)/compat: module.h found)
 ccflags-y += -DKSU_COMPAT_HAS_UAPI_MODULE_H
 endif
 
+# optional hook
+ifneq ($(shell grep -q "ksu_handle_post_execve" $(srctree)/fs/exec.c; echo $$?),0)
+$(info -- $(REPO_NAME)/compat: ksu_handle_post_execve hook not found)
+ccflags-y += -DKSU_COMPAT_NO_POST_EXECVE_HOOK
+endif
 
+# https://github.com/torvalds/linux/commit/a721f7b8c3548e943e514a957f2a37f4763b9888
+ifeq ($(shell grep -q -F "void security_bprm_committed_creds(const struct linux_binprm *bprm)" $(srctree)/security/security.c; echo $$?),0)
+$(info -- $(REPO_NAME)/compat: constify bprm parameter in security_bprm_committed_creds found)
+ccflags-y += -DKSU_COMPAT_CONSTIFY_BPRM_PARAMETER_IN_SECURITY_BPRM_COMMITTED_CREDS
+endif
+
+# https://github.com/torvalds/linux/commit/8c0637e950d68933a67f7438f779d79b049b5e5c
+ifeq ($(shell grep -q -F "key_need_perm" $(srctree)/include/linux/key.h; echo $$?),0)
+$(info -- $(REPO_NAME)/compat: key need perm as enum found)
+ccflags-y += -DKSU_COMPAT_KEY_NEED_PERM_AS_ENUM
+endif
+
+# https://github.com/torvalds/linux/commit/765927b2d508712d320c8934db963bbe14c3fcec
+ifeq ($(shell grep -q "struct file .dentry_open.const struct path .path, int flags," $(srctree)/fs/open.c; echo $$?),0)
+$(info -- $(REPO_NAME)/compat: modern dentry_open found)
+ccflags-y += -DKSU_COMPAT_HAS_MODERN_DENTRY_OPEN
+endif
+
+# https://github.com/torvalds/linux/commit/fa1aa143ac4a682c7f5fd52a3cf05f5a6fe44a0a
+ifeq ($(shell grep -q "extended_perms" $(srctree)/security/selinux/include/security.h 2>/dev/null; echo $$?),0)
+$(info -- $(REPO_NAME)/compat: extended_perms found)
+ccflags-y += -DKSU_COMPAT_HAS_EXTENDED_PERMS
+endif
+
+# https://github.com/torvalds/linux/commit/95ffe194204ae3cef88d0b59be209204bbe9b3be
+ifeq ($(shell grep -q -F "rc = mls_context_to_sid(pol, oldc, p, ctx, sidtabp, def_sid);" $(srctree)/security/selinux/ss/services.c 2>/dev/null; echo $$?),0)
+$(info -- $(REPO_NAME)/compat: stricter mls_context_to_sid found)
+ccflags-y += -DKSU_COMPAT_HAS_STRICTER_MLS_CONTEXT_TO_SID
+endif
+
+# Google's backport
+# https://android-review.googlesource.com/q/Iead2a1d90731ae24fefec2a40af5ffdc457ac916
+ifeq ($(shell grep -q "^int context_add_hash" $(srctree)/security/selinux/ss/services.c 2>/dev/null; echo $$?),0)
+$(info -- $(REPO_NAME)/compat: found hash indexed sidtab)
+ccflags-y += -DKSU_COMPAT_HAS_CONTEXT_ADD_HASH
+endif
+
+# https://github.com/torvalds/linux/commit/6a4c264313c4ae32dc53821a9c57e0dc9696fb81
+# 3.18+
+ifeq ($(shell grep -q "KERNEL_PARAM_OPS_FL_NOARG" $(srctree)/include/linux/moduleparam.h 2>/dev/null; echo $$?),0)
+$(info -- $(REPO_NAME)/compat: found KERNEL_PARAM_OPS_FL_NOARG)
+ccflags-y += -DKSU_COMPAT_HAS_KERNEL_PARAM_OPS_FL_NOARG
+endif
+
+# https://github.com/torvalds/linux/commit/ab013c5f60b7ead254863c75b9adc2a47992d01b
+# 3.12+
+ifeq ($(shell grep -q "KERNEL_PARAM_FL_NOARG" $(srctree)/include/linux/moduleparam.h 2>/dev/null; echo $$?),0)
+$(info -- $(REPO_NAME)/compat: found KERNEL_PARAM_FL_NOARG)
+ccflags-y += -DKSU_COMPAT_HAS_KERNEL_PARAM_FL_NOARG
+endif
+
+ifeq ($(shell grep -q "ksu_handle_init_module" $(srctree)/kernel/module/main.c 2>/dev/null; echo $$?),0)
+  $(info -- $(REPO_NAME)/compat: found ksu_handle_init_module)
+  ifeq ($(shell grep -q "ksu_handle_finit_module" $(srctree)/kernel/module/main.c 2>/dev/null; echo $$?),0)
+    $(info -- $(REPO_NAME)/compat: found ksu_handle_finit_module)
+    ccflags-y += -DKSU_COMPAT_HAS_INSMOD_HOOK
+  else
+    $(error You must hook both init_module and finit_module if you want module blacklist)
+  endif
+endif
+
+ifeq ($(shell grep -q 'static int selinux_inode_setxattr. *struct user_namespace .*mnt_userns,' $(srctree)/security/selinux/hooks.c 2>/dev/null; echo $$?),0)
+$(info -- $(REPO_NAME)/compat: found 5.12 inode_setxattr prototype)
+ccflags-y += -DKSU_COMPAT_USE_5_12_INODE_SETXAATR
+endif
+
+ifeq ($(shell grep -q 'static int selinux_inode_setxattr. *struct mnt_idmap .*idmap,' $(srctree)/security/selinux/hooks.c 2>/dev/null; echo $$?),0)
+$(info -- $(REPO_NAME)/compat: found 6.3 inode_setxattr prototype)
+ccflags-y += -DKSU_COMPAT_USE_6_3_INODE_SETXAATR
+endif
+
+# https://github.com/torvalds/linux/commit/6f3be9f562e3027c77bc4482ccf2cea8600a7f74
+# 4.5
+ifeq ($(shell grep -q 'LABEL_INITIALIZED' $(srctree)/security/selinux/include/objsec.h 2>/dev/null; echo $$?),0)
+$(info -- $(REPO_NAME)/compat: found isec LABEL_INITIALIZED)
+ccflags-y += -DKSU_COMPAT_HAS_ISEC_LABEL_INITIALIZED
+endif
+
+# https://github.com/torvalds/linux/commit/cdfb6b341f0f2409aba24b84f3b4b2bba50be5c5
+# 4.18
+ifeq ($(shell grep -q -F 'static inline struct audit_context *audit_context(void)' $(srctree)/include/linux/audit.h 2>/dev/null; echo $$?),0)
+$(info -- $(REPO_NAME)/compat: found audit_context func)
+ccflags-y += -DKSU_COMPAT_HAS_AUDIT_CONTEXT
+endif
+
+# https://github.com/torvalds/linux/commit/30035e45753b708e7d47a98398500ca005e02b86
+# 4.3
+ifeq ($(shell grep -wq "strscpy" $(srctree)/include/linux/string.h 2>/dev/null; echo $$?),0)
+$(info -- $(REPO_NAME)/compat: strscpy found)
+ccflags-y += -DKSU_COMPAT_HAS_STRSCPY
+endif
+
+# https://github.com/torvalds/linux/commit/458a3bf82df4fe1f951d0f52b1e0c1e9d5a88a3b
+# 5.2
+ifeq ($(shell grep -wq "strscpy_pad" $(srctree)/include/linux/string.h 2>/dev/null; echo $$?),0)
+$(info -- $(REPO_NAME)/compat: strscpy_pad found)
+ccflags-y += -DKSU_COMPAT_HAS_STRSCPY_PAD
+endif

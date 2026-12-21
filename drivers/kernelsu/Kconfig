@@ -15,26 +15,10 @@ config KSU_DEBUG
 	  help
 		Enable KernelSU debug mode.
 
-config KSU_TOOLKIT_SUPPORT
-      bool "KernelSU toolkit support"
-      depends on KSU
-      default n
-      help
-        Enable KernelSU Toolkit (https://github.com/backslashxx/ksu_toolkit) support.
-        For testing and debugging purposes.
-        Support ksu toolkit features as below:
-        1: CHANGE_MANAGER_UID sys_reboot extensions
-        2: CHANGE_KSUVER sys_reboot extensions
-        3: CHANGE_SPOOF_UNAME sys_reboot extensions
-        4: CHANGE_KSUFLAGS sys_reboot_extensions
-        5: allow userspace pull list entries (always supported)
-        6: sulog (Not supported for now, use ksu's upstream sulog feature instead)
-        If you don't know what is that, DON'T enable this!
-
 config KSU_FULL_NAME_FORMAT
       string "KernelSU full name format"
       depends on KSU
-      default "%TAG_NAME%-%COMMIT_SHA%@%REPO_NAME%"
+      default "%TAG_NAME%-%COMMIT_SHA%"
       help
         Change the build time full name format.
         It is displayed in KernelSU manager under "Version".
@@ -116,10 +100,10 @@ menu "KernelSU - Manual Hook Auto hook"
     depends on KSU_MANUAL_HOOK
 
 comment "------------------------WARNING-------------------------------"
-comment "ReSukiSU will check EVERY hooks in kernel compile process"
+comment "BakaSU will check EVERY hooks in kernel compile process"
 comment "If anything mismatch with document, Kernel compile maybe FAILED!"
 comment "See document if you face any compile failed due to hook check"
-comment "Document: https://resukisu.org/guide/manual-integrate.html"
+comment "Document: https://bakasu.org/guide/manual-integrate.html"
 comment "--------------------------------------------------------------"
 
 config KSU_MANUAL_HOOK_AUTO_SETUID_HOOK
@@ -161,7 +145,7 @@ menu "KernelSU - SUSFS"
     depends on KSU_SUSFS
 
 comment "------------------------WARNING-------------------------------"
-comment "ReSukiSU will check EVERY hooks in kernel compile process"
+comment "BakaSU will check EVERY hooks in kernel compile process"
 comment "If anything mismatch with simonpunk's patch, Kernel compile maybe FAILED!"
 comment "See simonpunk's original patch if you face any compile failed due to hook check"
 comment "Repo: https://gitlab.com/simonpunk/susfs4ksu"
@@ -209,12 +193,12 @@ config KSU_SUSFS_ENABLE_LOG
         - Allow logging susfs log to kernel, uncheck it to completely disable all susfs log.
 
 config KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
-    bool "Enable to automatically hide ksu and susfs symbols from /proc/kallsyms"
-    depends on KSU_SUSFS
-    default y
-    help
-        - Automatically hide ksu and susfs symbols from '/proc/kallsyms'.
-        - Effective on all processes.
+	bool "Enable to hide ksu and susfs symbols from /proc/kallsyms"
+	depends on KSU_SUSFS
+	default n
+	help
+	  - Remove ksu and susfs symbols during compile time so it will be hidden from '/proc/kallsyms'.
+	  - Effective on all processes.
 
 config KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
     bool "Enable to spoof /proc/bootconfig (gki) or /proc/cmdline (non-gki)"
@@ -243,6 +227,14 @@ config KSU_SUSFS_SUS_MAP
         - It does NOT hide any inline hooks or PLT hooks caused by the injected library itself.
         - It may not be able to evade detections by apps that implement a good injection detection.
         - Effective only on zygote spawned umounted user app process >= 10000.
+
+config KSU_SUSFS_PRIORITY_UID_FILTER
+    bool "Enable SUSFS priority UID filter"
+    depends on KSU_SUSFS
+    default y
+    help
+        Hide configured application UIDs from getpriority, setpriority,
+        ioprio_get, and ioprio_set for unprivileged app processes.
 
 endmenu
 
