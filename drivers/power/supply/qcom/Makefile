@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
 
-obj-$(CONFIG_QPNP_SMB5)		+= step-chg-jeita.o battery.o pmic-voter.o storm-watch.o
+# pcrm00: restored upstream line. b225414f had dropped schgm-flash.o because,
+# while OPPO's vendor charger tree was missing, its smblib_read/write/masked_write
+# had no provider. With vendor/oplus/kernel/charger present the OPPO battery
+# driver (oplus_battery_msm7250_R.c) defines those three, and it calls the six
+# schgm_flash_* helpers in turn, so the object must be built again.
+obj-$(CONFIG_QPNP_SMB5)		+= step-chg-jeita.o battery.o pmic-voter.o storm-watch.o schgm-flash.o
 #else
 #obj-$(CONFIG_QPNP_SMB5)		+= step-chg-jeita.o battery.o qpnp-smb5.o smb5-lib.o pmic-voter.o storm-watch.o schgm-flash.o
 #endif
