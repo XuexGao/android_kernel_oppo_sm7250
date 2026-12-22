@@ -1,48 +1,72 @@
 #!/usr/bin/env python3
-"""Replace the hand-written include/soc/oplus/system headers with the real ones.
+"""Replace the 8 include directories that OPPO ships as whole-directory symlinks
+into vendor/ with the real symlinks.
 
-include/soc/oplus/system is OPPO's own header directory: upstream ships it as a
-symlink into vendor/oplus/kernel/system/include. An earlier round, working
-without the vendor tree, replaced it with a directory of hand-written
-stand-ins - some empty stubs, some patched copies. Those are now wrong in the
-most dangerous way: they declare less than the real headers do, so a caller that
-needs do_poweroff_early() compiles against a stub that does not declare it and
-fails at the *use* site, far from the cause.
+Upstream layout (kernel at kernel/msm-4.19/):
+
+    include/soc/oplus/system -> ../../../../../vendor/oplus/kernel/system/include
+
+Not a directory of individual header symlinks: the vendor headers use *quoted*
+includes ("#include \"oplus_project_data_ocdt.h\""), which the compiler resolves
+relative to the directory of the including file. A real directory containing
+per-file symlinks breaks that lookup - clang follows the symlink and then looks
+in the target's directory only for <...> includes - which is exactly what broke
+the build:
+
+    include/soc/oplus/system/oplus_project.h:7:10: fatal error:
+        'oplus_project_data_ocdt.h' file not found
+
+Earlier rounds, working without the vendor tree, replaced these directories with
+hand-written stubs and shims. Now that vendor/ is present they are actively
+harmful: they declare less than the real headers (or nothing at all), so callers
+fail at the use site. This script removes them and puts the whole-directory
+symlinks in their place, computed from the flattened repo root.
 
 Run from prepare_vendor.sh after vendor/ is in place. Idempotent.
 """
 import os
+import shutil
 import sys
 
-repo = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
-shimdir = os.path.join(repo, "include/soc/oplus/system")
-realdir = os.path.join(repo, "vendor/oplus/kernel/system/include")
+# link path -> target relative to the repo root
+LINKS = {
+    "include/linux/healthinfo":   "vendor/oplus/kernel/oplus_performance/healthinfo/include",
+    "include/linux/im":           "vendor/oplus/kernel/oplus_performance/im",
+    "include/linux/iomonitor":    "vendor/oplus/kernel/oplus_performance/iomonitor/include",
+    "include/linux/sched_assist": "vendor/oplus/kernel/oplus_performance/sched_assist",
+    "include/linux/special_opt":  "vendor/oplus/kernel/oplus_performance/special_opt",
+    "include/linux/tpd":          "vendor/oplus/kernel/oplus_performance/tpd",
+    "include/linux/tpp":          "vendor/oplus/kernel/oplus_performance/tpp",
+    "include/soc/oplus/system":   "vendor/oplus/kernel/system/include",
+}
 
-if not os.path.isdir(realdir):
-    print("  WARN vendor/oplus/kernel/system/include absent; leaving headers as-is")
-    sys.exit(0)
 
-replaced, kept = [], []
-for name in sorted(os.listdir(shimdir)):
-    full = os.path.join(shimdir, name)
-    if not (os.path.isfile(full) or os.path.islink(full)):
-        continue
-    real = os.path.join(realdir, name)
-    if os.path.exists(real):
+def main():
+    repo = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
+    linked = 0
+    for rel, target in LINKS.items():
+        full = os.path.join(repo, rel)
+        real = os.path.join(repo, target)
+        if not os.path.isdir(real):
+            print(f"  SKIP {rel}: {target} absent (vendor tree missing)")
+            continue
+        want = os.path.relpath(real, os.path.dirname(full))
         if os.path.islink(full):
-            if os.readlink(full) == os.path.relpath(real, shimdir):
-                replaced.append((name, "(already linked)"))
-                continue
+            if os.readlink(full) != want:
+                os.remove(full)
+                os.symlink(want, full)
+                linked += 1
+            continue
+        if os.path.isdir(full):
+            shutil.rmtree(full)
+        elif os.path.lexists(full):
             os.remove(full)
-        else:
-            os.remove(full)
-        os.symlink(os.path.relpath(real, shimdir), full)
-        replaced.append((name, "linked"))
-    else:
-        kept.append(name)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        os.symlink(want, full)
+        linked += 1
+        print(f"  {rel:32s} -> {want}")
+    print(f"  whole-directory vendor header links in place: {len(LINKS)} (changed {linked})")
 
-print(f"  real vendor headers linked : {len(replaced)}")
-for n, how in replaced:
-    print(f"      {n:34s} {how}")
-if kept:
-    print(f"  kept hand-written          : {len(kept)} ({', '.join(kept)})")
+
+if __name__ == "__main__":
+    main()

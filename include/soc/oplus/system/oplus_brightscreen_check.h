@@ -1,1 +1,0 @@
-../../../../vendor/oplus/kernel/system/include/oplus_brightscreen_check.h
