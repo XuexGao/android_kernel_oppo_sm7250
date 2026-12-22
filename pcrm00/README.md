@@ -1,8 +1,8 @@
 # BakaSU + SUSFS kernel for OPPO Reno3 Pro 5G (PCRM00 / SM7250 "lito")
 
-Status: **built by GitHub Actions** (see the `build-pcrm00-bakasu` workflow).
-Nothing here is verified on a phone yet — the device owner has not flashed
-these images. Read section 8 before flashing.
+Status: **built and released by GitHub Actions** (`build-pcrm00-bakasu`,
+release `BakaSU_PCRM00_20261222`). Nothing here is verified on a phone yet —
+the device owner has not flashed these images. Read section 8 before flashing.
 
 Goal: build a **BakaSU** (KernelSU fork) root-enabled boot image for the
 **OPPO Reno3 Pro 5G, model PCRM00** (SM7250 / lito, kernel 4.19, non-GKI), with
@@ -198,30 +198,67 @@ for the earlier ReSukiSU notes, superseded by this file.
 
 ## 7. Flashing (when you are ready to test)
 
+Release: **`BakaSU_PCRM00_20261222`** (workflow run
+[51016761266](https://github.com/XuexGao/android_kernel_oppo_sm7250/actions/runs/51016761266), commit `3a8b0ca3`).
+
+| Asset | Size | SHA-256 |
+|---|---|---|
+| `BakaSU_PCRM00_v1.0.0_20261222-boot.img` | 100,663,296 B | `e050e5b62a6ed244960b61fb072bdfcaf00f1272e510ab0a8c6642fccfc25859` |
+| `BakaSU_PCRM00_v1.0.0_20261222.zip` (AnyKernel3) | 22,156,838 B | `40b9fb9b79490e4fefd95c543c96df0d56fa2d6abc9e40015d7e5f5c96157c8a` |
+
 * Back up the current `boot` partition first. PCRM00 is A-only; a bad `boot`
   means the phone does not boot. OPPO's EDL requires an authorized account, so
   a working fastboot/recovery route must exist before you flash.
 * Manager: install the **arm64-v8a** APK from BakaSU v1.0.0
   (`BakaSU_v1.0.0_35341-arm64-v8a-release.apk`), not the `-wear` builds.
-* `fastboot flash boot BakaSU_PCRM00_*-boot.img` or flash the AnyKernel3 zip
-  from recovery.
+  The kernel reports version code **35341** and full name
+  `BakaSU-pcrm00-v1.0.0-35341` (printed at boot, visible in `dmesg` / Manager).
+* `fastboot flash boot BakaSU_PCRM00_v1.0.0_20261222-boot.img`, or flash the
+  AnyKernel3 zip from recovery. The AK3 zip has `do.devicecheck=1` for
+  `PCRM00 / rno / rno1` and `supported.versions=11` (the stock boot was
+  ColorOS 11.1 / Android 11; do not flash the AK3 zip over ColorOS 12).
 
 ## 8. Honest status — what is verified, what is not
 
-Verified in CI / locally:
+Verified against the **downloaded release artifact** (not just the CI log):
 
-* kernel compiles and links with vendor `techpack/` + `vendor/` present;
-* BakaSU v1.0.0 + SUSFS v2.4.0 symbols are in the built Image;
-* SDE/DSI panel symbols and OPLUS charger symbols are in the built Image;
-* `check_config.sh` passes; Image is packaged into a 100,663,296-byte boot.img.
+* boot image header: `ANDROID!`, header_version 2, page 4096, 100,663,296 B;
+  `kernel_size` 43,241,488 B = the Linux 4.19.157-perf+ Image built by clang 14;
+  `dtb_size` 8,526,635 B sha256 `26f6b131…` = stock PCRM00 dtb (unchanged);
+* ramdisk: same 14 entries and byte-identical content as the stock boot.img
+  (only the gzip container differs by 1,623 B, as magiskboot recompresses it);
+* kernel Image strings: `BakaSU-pcrm00-v1.0.0-35341`, `Initialized with driver
+  version`, `ksu_handle_faccessat su->sh`, `get_full_version: copy_to_user failed`,
+  `susfs is initialized! version:`, `flagged AS_FLAGS_SUS_PATH on pathname`,
+  `CMD_SUSFS_ADD_SUS_PATH -> ret`;
+* display stack in the Image: `sde_kms` (68 refs), `sde_connector` (51),
+  `dsi_panel` (38), `oplus_display` (102), `nt37800` (1), `s6sy771` (152),
+  `synaptics` (104); charger: `OplusCharger`, `oplus_chg` (152),
+  `oplus_battery_msm7250_R` (2);
+* embedded IKCONFIG in the Image: `CONFIG_KSU=y`, `CONFIG_KSU_SUSFS=y`,
+  `CONFIG_KSU_SUSFS_SUS_PATH/SUS_MOUNT/SUS_KSTAT=y`, `CONFIG_MMAP_LOCK_OPT=y`,
+  `CONFIG_DRM_MSM=y`, `CONFIG_ARCH_LITO=y`, `CONFIG_TOUCHPANEL_OPLUS=y`,
+  `CONFIG_TOUCHPANEL_SYNAPTICS_TCM_ONCELL=y`, `CONFIG_OPLUS_SM7250R_CHARGER=y`;
+* AnyKernel3 zip: `Image` sha256 equals the boot's kernel exactly, `dtb` equals
+  stock, `anykernel.sh` has the device check and Android 11 guard;
+* the warm CI run (ccache 99.9% hit on tool objects / 97.1% overall) took
+  **4 min 22 s** end-to-end from the previous run's cache; a cold build took
+  ~37 minutes.
 
 **Not verified: that it boots and that every subsystem works on real hardware.**
 No one has flashed this. Known caveats:
 
+* `sysctl_sched_assist_enabled=0`: vendor sched-assist code is compiled but idle.
 * `OPLUS_FEATURE_SECURE_GUARD=no` in `oplus_native_features.mk` is kept from
   the previous integration (rootguard code is present in vendor but is not
   compiled; `arch/arm64/kernel/syscall.c` dispatches directly instead of via
-  OPPO's secure-guard). This is what allows the manual/SUSFS hooks to work.
+  OPPO's secure-guard).
+* The stock config had `CONFIG_MMAP_LOCK_OPT` unset while the restored macro
+  `OPLUS_FEATURE_SCHED_ASSIST` makes `kernel/locking/rwsem.c` call
+  `uxchain_rwsem_*`; `apply_ksu_config.sh` enables it so the vendor definitions
+  compile, but the `ux_once` vruntime adjustment it gates is a behaviour change
+  versus the phone's stock config. If you want it off, the vendor code must be
+  patched to drop those calls.
 * Touch: OPPO's own touch stack is what gets compiled — `TOUCHPANEL_OPLUS=y`
   builds `oplus_touchscreen/`, and the stock config enables the per-IC drivers
   including `TOUCHPANEL_SYNAPTICS_TCM_ONCELL` (Syna_tcm_oncell, whose comments
@@ -232,8 +269,14 @@ No one has flashed this. Known caveats:
   completions as OPPO's oncell driver, which fails vmlinux linking with
   `duplicate symbol: response_complete`. It was only ever enabled as a fallback
   while OPPO's wrapper was missing. `ENABLE_TCM_SHIM=1` builds it instead.
-* `sysctl_sched_assist_enabled=0`: vendor sched-assist code is built but idle.
-* `net/oplus_modules` and `drivers/soc/oplus/oplus_slpirst` are stub dirs.
+* modpost reported **4 section mismatches**; `CONFIG_SECTION_MISMATCH_WARN_ONLY=y`
+  turns them from errors into warnings (upstream's own Kconfig default). They
+  were not investigated individually — standard vendor `__init`/`__exit`
+  sloppiness, but a real one could crash at boot.
+* `net/oplus_modules` and `drivers/soc/oplus/oplus_slpirst` are stub dirs;
+  the vendor `sched_assist_slide.c` (5.4-only) is not built.
+* The build shows ~600 clang warnings (mostly `unused-but-set-variable` in
+  vendor code), all non-fatal under `-Wno-error`.
 * The `stock_boot.img.xz` in this repo is the user's original ColorOS 11.1
   image (`e47998b3…`). An attached `boot.img` provided with hash `c503539a…`
   was **not stock** — it was the same image already patched by FolkPatch
