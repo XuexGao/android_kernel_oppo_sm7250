@@ -175,12 +175,15 @@ A push to `pcrm00-resukisu` also triggers it. The workflow:
 4. builds with `pcrm00/build.sh` (stock config from the phone's own kernel →
    BakaSU/SUSFS fragment → `check_config.sh` → display-wiring guard → `Image`);
 5. **asserts the finished Image really contains** BakaSU symbols
-   (`ksu_handle_setresuid`, `ksu_handle_faccessat`, `ksu_handle_input_handle_event`,
-   `BakaSU`, `ksu_su_compat_enabled`), SUSFS symbols
-   (`susfs_is_current_proc_umounted`, `susfs_add_sus_path`, `SUSFS_VERSION`) and
-   the display/charger stacks (`sde_kms`, `sde_connector`, `dsi_panel`,
-   `oplus_display`, `OplusCharger`, `oplus_chg`) — the check that would have
-   caught a stub-filled kernel;
+   (`ksu_handle_setresuid`, `ksu_handle_faccessat`, `ksu_handle_execveat`,
+   `ksu_su_compat_enabled`, the `BakaSU` version string), SUSFS symbols
+   (`susfs_add_sus_path`, `susfs_spoof_uname`, the `"susfs is initialized"` log
+   literal) and the display/charger stacks (`sde_kms`, `sde_connector`,
+   `dsi_panel`, `oplus_display`, `OplusCharger`, `oplus_chg`) — the check that
+   would have caught a stub-filled kernel. The markers are chosen to be
+   non-inlinable: a static-inline or single-caller helper (such as
+   `ksu_handle_input_handle_event`, called only from its own kprobe handler)
+   gets inlined away and `strings` cannot see it even though the hook is there;
 6. stages the committed stock `boot.img` (`pcrm00/stock_boot.img.xz`, sha256
    `e47998b3…`, the original ColorOS 11.1 dump the user chose as the base),
    pulls `magiskboot` from Magisk v27.0 and runs `pcrm00/package.sh` to produce

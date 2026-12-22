@@ -211,27 +211,45 @@ jobs:
           set -euo pipefail
           IMG=out/arch/arm64/boot/Image
           ls -l "$IMG"
+          # What these markers prove, and why these exact names:
+          #  * Global functions defined in one translation unit and called from
+          #    another keep their symbol (and kallsyms entry); a static-inline or
+          #    single-caller helper gets inlined and leaves no string behind.
+          #  * ksu_handle_input_handle_event is ONLY called from the kprobe
+          #    pre-handler in the same file, so clang -O2 inlines it. Looking for
+          #    that name in the Image gives a false negative - use
+          #    ksu_handle_execveat instead (called from fs/exec.c).
           echo "=== BakaSU markers ==="
-          for s in ksu_handle_setresuid ksu_handle_faccessat ksu_handle_input_handle_event \
-                   BakaSU ksu_su_compat_enabled; do
-            if strings -a "$IMG" | grep -q "$s"; then echo "  OK   $s"; else echo "::error::missing $s"; exit 1; fi
+          # dump strings once (43 MB Image) to avoid a SIGPIPE from `strings | grep -q`
+          # tripping pipefail on a match
+          strings -a "$IMG" > /tmp/img.strings
+          for s in ksu_handle_setresuid ksu_handle_faccessat ksu_handle_execveat \
+                   ksu_su_compat_enabled BakaSU; do
+            if grep -qF -- "$s" /tmp/img.strings; then echo "  OK   $s"; else echo "::error::missing $s"; exit 1; fi
           done
           echo "=== SUSFS markers ==="
-          for s in susfs_is_current_proc_umounted susfs_add_sus_path SUSFS_VERSION; do
-            if strings -a "$IMG" | grep -q "$s"; then echo "  OK   $s"; else echo "::error::missing $s"; exit 1; fi
+          # susfs_add_sus_path: global, called from drivers/kernelsu/supercall/dispatch.c
+          # susfs_spoof_uname:  global, called from kernel/sys.c
+          # "susfs is initialized": log literal from fs/susfs.c
+          for s in susfs_add_sus_path susfs_spoof_uname "susfs is initialized"; do
+            if grep -qF -- "$s" /tmp/img.strings; then echo "  OK   $s"; else echo "::error::missing $s"; exit 1; fi
           done
           echo "=== display stack (this is what made earlier builds boot to a black screen) ==="
           for s in sde_kms sde_connector dsi_panel oplus_display; do
-            n="$(strings -a "$IMG" | grep -c "$s" || true)"
+            n="$(grep -cF -- "$s" /tmp/img.strings || true)"
             if [ "${n:-0}" -gt 0 ]; then echo "  OK   $s ($n refs)"; else echo "::error::missing $s -- no display driver"; exit 1; fi
           done
           echo "=== charger stack ==="
           for s in OplusCharger oplus_chg; do
-            n="$(strings -a "$IMG" | grep -c "$s" || true)"
+            n="$(grep -cF -- "$s" /tmp/img.strings || true)"
             if [ "${n:-0}" -gt 0 ]; then echo "  OK   $s ($n refs)"; else echo "::error::missing $s -- no charging driver"; exit 1; fi
           done
           echo "=== embedded config ==="
           grep -E '^CONFIG_(KSU|KSU_SUSFS|DRM_MSM|DRM_MSM_SDE)=' out/pcrm00/.config || true
+          echo "=== kernel version string ==="
+          grep -m1 'Linux version' /tmp/img.strings || true
+          echo "=== installed size ==="
+          stat -c '%s bytes' "$IMG"
 
       - name: Fetch magiskboot + stock boot.img
         run: |

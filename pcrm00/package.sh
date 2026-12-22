@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 #
-# Package a flashable ReSukiSU release for PCRM00 (OPPO Reno3 Pro 5G / SM7250 / lito).
+# Package a flashable BakaSU + SUSFS release for PCRM00 (OPPO Reno3 Pro 5G / SM7250 / lito).
 #
 #   ./pcrm00/package.sh <Image> <dtb> <stock_boot.img> <out_dir>
 #
 # Produces (from a kernel built by pcrm00/build.sh):
-#   out_dir/ReSukiSU_PCRM00_<tag>_<date>-boot.img   complete boot image (our kernel +
+#   out_dir/BakaSU_PCRM00_<tag>_<date>-boot.img     complete boot image (our kernel +
 #                                                   stock ramdisk + stock DTB), for
 #                                                   `fastboot flash boot`
-#   out_dir/ReSukiSU_PCRM00_<tag>_<date>.zip        AnyKernel3 package (recovery flash)
+#   out_dir/BakaSU_PCRM00_<tag>_<date>.zip          AnyKernel3 package (recovery flash)
 #
 # Requirements:
 #   magiskboot  - in $NATIVE/BIN or on PATH. CI extracts it from a Magisk APK
@@ -32,7 +32,7 @@ STOCK_BOOT="${3:?no stock boot.img given}"
 OUT_DIR="${4:?no out_dir given}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-TAG="${REKUSISU_TAG:-v4.2.0-rc1}"
+TAG="${REKUSISU_TAG:-v1.0.0}"
 DATE="$(date +'%Y%m%d')"
 # OUT_DIR / BOOT_OUT / ZIP_OUT must be ABSOLUTE: the boot-image repack runs inside a
 # `cd "$BOOTDIR"` (mktemp) subshell, so a relative out path would resolve against the
@@ -40,9 +40,9 @@ DATE="$(date +'%Y%m%d')"
 # descriptor").
 mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd)"
-BOOT_OUT="$OUT_DIR/ReSukiSU_PCRM00_${TAG}_${DATE}-boot.img"
-ZIP_OUT="$OUT_DIR/ReSukiSU_PCRM00_${TAG}_${DATE}.zip"
-KERNEL_STRING="${REKUSISU_KSTRING:-ReSukiSU ${TAG} for OPPO Reno3 Pro 5G (PCRM00) @XuexGao}"
+BOOT_OUT="$OUT_DIR/BakaSU_PCRM00_${TAG}_${DATE}-boot.img"
+ZIP_OUT="$OUT_DIR/BakaSU_PCRM00_${TAG}_${DATE}.zip"
+KERNEL_STRING="${REKUSISU_KSTRING:-BakaSU ${TAG} + SUSFS for OPPO Reno3 Pro 5G (PCRM00) @XuexGao}"
 # AK3 device check: if AK3_DEVICE_NAMES is UNSET, fall back to defaults;
 # if it is set (even empty), honour it exactly (empty = disable the check).
 if [ -z "${AK3_DEVICE_NAMES+x}" ]; then
