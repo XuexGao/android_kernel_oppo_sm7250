@@ -99,11 +99,28 @@ SCONFIG="$ROOT/scripts/config"
     -e TOUCHPANEL_OPLUS \
     -e OPLUS_ION_BOOSTPOOL
 
-# --- recover the Synaptics TCM touch driver -------------------------------
-# Even with the vendor tree present, keep the standalone Synaptics driver on:
-# Reno3 Pro's DT declares compatible = "synaptics,tcm-i2c", and the standalone
-# driver is the one that matches when OPPO's touchpanel wrapper declines to bind.
-if [ "${ENABLE_TCM_SHIM:-1}" = "1" ]; then
+# --- standalone generic Synaptics TCM driver: OFF ---------------------------
+# With OPPO's vendor tree present, the real touch stack is compiled:
+#   drivers/input/touchscreen/touch.c + oplus_touchscreen/   (TOUCHPANEL_OPLUS=y)
+#   -> Synaptics/Syna_tcm_oncell  (TOUCHPANEL_SYNAPTICS_TCM_ONCELL=y, stock config)
+#   -> Samsung/S6SY771           (TOUCHPANEL_SAMSUNG_S6SY771=y, stock config)
+#   -> Goodix / Focal / Nova ... (all from the stock config)
+# Syna_tcm_oncell.c is the 19101 driver (its comments call out project 19101).
+#
+# The stock config ALSO has CONFIG_TOUCHSCREEN_SYNAPTICS_TCM=y, which builds the
+# generic standalone drivers/input/touchscreen/synaptics_tcm/ tree. Both trees
+# define global completion objects:
+#     synaptics_tcm_oncell.c : DECLARE_COMPLETION(response_complete)
+#                              DECLARE_COMPLETION(report_complete)
+#     synaptics_tcm_core.c   : DECLARE_COMPLETION(response_complete)
+#     synaptics_tcm_testing.c: DECLARE_COMPLETION(report_complete)
+# so vmlinux fails to link with:
+#     ld.lld: error: duplicate symbol: response_complete
+# That generic driver was only ever enabled as a fallback while OPPO's wrapper
+# was missing; now that the wrapper is real, switch the standalone one off.
+# Set ENABLE_TCM_SHIM=1 to build the standalone driver instead (and expect the
+# duplicate-symbol link failure unless the other one is disabled too).
+if [ "${ENABLE_TCM_SHIM:-0}" = "1" ]; then
     "$SCONFIG" --file "$CFG" \
         -e TOUCHSCREEN_SYNAPTICS_TCM \
         -e TOUCHSCREEN_SYNAPTICS_TCM_CORE \
@@ -113,7 +130,18 @@ if [ "${ENABLE_TCM_SHIM:-1}" = "1" ]; then
         -e TOUCHSCREEN_SYNAPTICS_TCM_REFLASH \
         -e TOUCHSCREEN_SYNAPTICS_TCM_RECOVERY \
         -e TOUCHSCREEN_SYNAPTICS_TCM_DIAGNOSTICS
-    echo "[+] Synaptics TCM shim enabled as a touch fallback"
+    echo "[+] standalone generic synaptics_tcm ENABLED (ENABLE_TCM_SHIM=1)"
+else
+    "$SCONFIG" --file "$CFG" \
+        -d TOUCHSCREEN_SYNAPTICS_TCM \
+        -d TOUCHSCREEN_SYNAPTICS_TCM_CORE \
+        -d TOUCHSCREEN_SYNAPTICS_TCM_DEVICE \
+        -d TOUCHSCREEN_SYNAPTICS_TCM_TOUCH \
+        -d TOUCHSCREEN_SYNAPTICS_TCM_I2C \
+        -d TOUCHSCREEN_SYNAPTICS_TCM_REFLASH \
+        -d TOUCHSCREEN_SYNAPTICS_TCM_RECOVERY \
+        -d TOUCHSCREEN_SYNAPTICS_TCM_DIAGNOSTICS
+    echo "[+] standalone generic synaptics_tcm disabled (OPPO touch stack is real)"
 fi
 
 echo "[+] BakaSU + SUSFS config fragment applied to $CFG"
