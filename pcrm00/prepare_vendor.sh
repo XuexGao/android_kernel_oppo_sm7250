@@ -63,15 +63,26 @@ for d in display camera video; do
     fi
 done
 
-# The root Kbuild that makes the kernel descend into techpack/*/
-if [ -f "$COMPANION/../techpack/Kbuild" ]; then
-    cp "$COMPANION/../techpack/Kbuild" "$ROOT/techpack/Kbuild"
-elif [ -f "$ROOT/.techpack.Kbuild" ]; then
-    cp "$ROOT/.techpack.Kbuild" "$ROOT/techpack/Kbuild"
+# The root Kbuild + stub/ that make the kernel descend into techpack/*/ are
+# committed in the repository (they live in OPPO's main tree, not in the
+# companion repo). Fall back to the companion checkout only if a caller is
+# running against an older revision of this script.
+say "=== techpack scaffolding ==="
+if [ ! -f "$ROOT/techpack/Kbuild" ]; then
+    for cand in "$COMPANION/../techpack/Kbuild" "$COMPANION/../techpack"; do
+        if [ -f "$cand/Kbuild" ]; then
+            mkdir -p "$ROOT/techpack"
+            cp "$cand/Kbuild" "$ROOT/techpack/Kbuild"
+            [ -d "$cand/stub" ] && cp -a "$cand/stub" "$ROOT/techpack/stub"
+            say "  restored Kbuild/stub from $cand"
+            break
+        fi
+    done
 fi
-# stub/ is a real (upstream) subdir referenced by that Kbuild.
-if [ -d "$COMPANION/../techpack/stub" ] && [ ! -d "$ROOT/techpack/stub" ]; then
-    cp -a "$COMPANION/../techpack/stub" "$ROOT/techpack/stub"
+if [ -f "$ROOT/techpack/Kbuild" ]; then
+    say "  OK   techpack/Kbuild + stub/"
+else
+    say "  MISSING techpack/Kbuild (should be committed in the repo)"
 fi
 
 # ---------------------------------------------------------------------------
@@ -137,6 +148,16 @@ fi
 # ---------------------------------------------------------------------------
 say "=== symlinks ==="
 python3 "$ROOT/pcrm00/relink_vendor.py" "$ROOT" 2>&1 | tee -a "$LOG"
+
+# ---------------------------------------------------------------------------
+# 4b. include/soc/oplus/system: put the real vendor headers back.
+#     Earlier rounds replaced this directory with hand-written stand-ins
+#     because the vendor tree was missing. Now that it is here, the stand-ins
+#     actively lie: qcom_minidump_enhance.h declared nothing, so process.c
+#     failed on do_poweroff_early() at the use site rather than the cause.
+# ---------------------------------------------------------------------------
+say "=== headers: replace hand-written stand-ins with the real ones ==="
+python3 "$ROOT/pcrm00/vendor_headers.py" "$ROOT" 2>&1 | tee -a "$LOG"
 
 # ---------------------------------------------------------------------------
 # 5. Anything still dangling gets stubbed, and loudly.

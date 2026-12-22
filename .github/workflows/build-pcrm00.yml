@@ -158,10 +158,6 @@ jobs:
           git clone --depth 1 --single-branch \
             https://github.com/oppo-source/android_kernel_modules_and_devicetree_oppo_sm7250.git \
             "$RUNNER_TEMP/companion"
-          # techpack 的顶层 Kbuild 只在上游主仓库里，配套仓库没有；取下来
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/techpack.Kbuild" \
-            https://raw.githubusercontent.com/oppo-source/android_kernel_oppo_sm7250/$(git -C . rev-parse --abbrev-ref HEAD 2>/dev/null || echo main)/techpack/Kbuild \
-            || true
           echo "companion: $(du -sh "$RUNNER_TEMP/companion" | cut -f1)"
           for d in kernel/msm-4.19/techpack/display vendor/oplus/kernel/charger \
                    vendor/oplus/kernel/touchpanel/oplus_touchscreen \

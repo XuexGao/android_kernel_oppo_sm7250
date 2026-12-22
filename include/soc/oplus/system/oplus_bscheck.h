@@ -1,1 +1,1 @@
-/* Stub: vendored by OPPO from vendor/oplus/kernel/*, source not released. Kept empty so this diagnostic build compiles. */
+../../../../vendor/oplus/kernel/system/include/oplus_bscheck.h
