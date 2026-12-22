@@ -174,16 +174,17 @@ A push to `pcrm00-resukisu` also triggers it. The workflow:
 3. clones the OPPO companion repo and runs `pcrm00/prepare_vendor.sh`;
 4. builds with `pcrm00/build.sh` (stock config from the phone's own kernel →
    BakaSU/SUSFS fragment → `check_config.sh` → display-wiring guard → `Image`);
-5. **asserts the finished Image really contains** BakaSU symbols
-   (`ksu_handle_setresuid`, `ksu_handle_faccessat`, `ksu_handle_execveat`,
-   `ksu_su_compat_enabled`, the `BakaSU` version string), SUSFS symbols
-   (`susfs_add_sus_path`, `susfs_spoof_uname`, the `"susfs is initialized"` log
-   literal) and the display/charger stacks (`sde_kms`, `sde_connector`,
-   `dsi_panel`, `oplus_display`, `OplusCharger`, `oplus_chg`) — the check that
-   would have caught a stub-filled kernel. The markers are chosen to be
-   non-inlinable: a static-inline or single-caller helper (such as
-   `ksu_handle_input_handle_event`, called only from its own kprobe handler)
-   gets inlined away and `strings` cannot see it even though the hook is there;
+5. **asserts the finished Image really contains** the drivers, via string
+   *literals* that survive in `.rodata` (the Image has no ELF symbol table;
+   kallsyms tokenises names, so grepping a bare function name is unreliable —
+   inline helpers vanish and data symbols are compressed away):
+   BakaSU log/version strings (`"ksu_handle_faccessat su->sh"`,
+   `"Initialized with driver version"`, `"get_full_version: copy_to_user failed"`,
+   `"BakaSU won't working"`), SUSFS log strings (`"susfs is initialized! version:"`,
+   `"flagged AS_FLAGS_SUS_PATH on pathname"`, `"CMD_SUSFS_ADD_SUS_PATH -> ret"`),
+   and display/charger strings (`sde_kms`, `sde_connector`, `dsi_panel`,
+   `oplus_display`, `OplusCharger`, `oplus_chg`) — the check that would have
+   caught a stub-filled kernel;
 6. stages the committed stock `boot.img` (`pcrm00/stock_boot.img.xz`, sha256
    `e47998b3…`, the original ColorOS 11.1 dump the user chose as the base),
    pulls `magiskboot` from Magisk v27.0 and runs `pcrm00/package.sh` to produce

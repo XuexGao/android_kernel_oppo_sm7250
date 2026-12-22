@@ -211,36 +211,35 @@ jobs:
           set -euo pipefail
           IMG=out/arch/arm64/boot/Image
           ls -l "$IMG"
-          # What these markers prove, and why these exact names:
-          #  * Global functions defined in one translation unit and called from
-          #    another keep their symbol (and kallsyms entry); a static-inline or
-          #    single-caller helper gets inlined and leaves no string behind.
-          #  * ksu_handle_input_handle_event is ONLY called from the kprobe
-          #    pre-handler in the same file, so clang -O2 inlines it. Looking for
-          #    that name in the Image gives a false negative - use
-          #    ksu_handle_execveat instead (called from fs/exec.c).
-          echo "=== BakaSU markers ==="
-          # dump strings once (43 MB Image) to avoid a SIGPIPE from `strings | grep -q`
-          # tripping pipefail on a match
+          # The Image has no ELF symbol table; the strings that survive are string
+          # LITERALS (printk formats, log tags, .name = "..."). Function names only
+          # survive if they are non-static and reached through kallsyms, and
+          # kallsyms tokenises names, so grepping for a bare function name is not
+          # reliable (ksu_su_compat_enabled / ksu_handle_input_handle_event are
+          # inlined or compressed away even though the code is there).
+          # Each marker below is a literal from the driver itself:
+          #   BakaSU:  sucompat.c pr_info, core/init.c version banner, lsm_hooks.c alert
+          #   SUSFS:   fs/susfs.c log lines (init, sus_path add)
+          #   display: SDE/DSI/oplus_display pr_* and SDE_ERROR messages
+          #   charger: OplusCharger log tag, oplus_chg device name
           strings -a "$IMG" > /tmp/img.strings
-          for s in ksu_handle_setresuid ksu_handle_faccessat ksu_handle_execveat \
-                   ksu_su_compat_enabled BakaSU; do
-            if grep -qF -- "$s" /tmp/img.strings; then echo "  OK   $s"; else echo "::error::missing $s"; exit 1; fi
+          echo "=== BakaSU markers ==="
+          for s in "ksu_handle_faccessat su->sh" "Initialized with driver version" \
+                   "get_full_version: copy_to_user failed" "BakaSU won't working"; do
+            if grep -qF -- "$s" /tmp/img.strings; then echo "  OK   $s"; else echo "::error::missing marker: $s"; exit 1; fi
           done
           echo "=== SUSFS markers ==="
-          # susfs_add_sus_path: global, called from drivers/kernelsu/supercall/dispatch.c
-          # susfs_spoof_uname:  global, called from kernel/sys.c
-          # "susfs is initialized": log literal from fs/susfs.c
-          for s in susfs_add_sus_path susfs_spoof_uname "susfs is initialized"; do
-            if grep -qF -- "$s" /tmp/img.strings; then echo "  OK   $s"; else echo "::error::missing $s"; exit 1; fi
+          for s in "susfs is initialized! version:" "flagged AS_FLAGS_SUS_PATH on pathname" \
+                   "CMD_SUSFS_ADD_SUS_PATH -> ret"; do
+            if grep -qF -- "$s" /tmp/img.strings; then echo "  OK   $s"; else echo "::error::missing marker: $s"; exit 1; fi
           done
           echo "=== display stack (this is what made earlier builds boot to a black screen) ==="
-          for s in sde_kms sde_connector dsi_panel oplus_display; do
+          for s in "sde_kms" "sde_connector" "dsi_panel" "oplus_display"; do
             n="$(grep -cF -- "$s" /tmp/img.strings || true)"
             if [ "${n:-0}" -gt 0 ]; then echo "  OK   $s ($n refs)"; else echo "::error::missing $s -- no display driver"; exit 1; fi
           done
           echo "=== charger stack ==="
-          for s in OplusCharger oplus_chg; do
+          for s in "OplusCharger" "oplus_chg"; do
             n="$(grep -cF -- "$s" /tmp/img.strings || true)"
             if [ "${n:-0}" -gt 0 ]; then echo "  OK   $s ($n refs)"; else echo "::error::missing $s -- no charging driver"; exit 1; fi
           done
