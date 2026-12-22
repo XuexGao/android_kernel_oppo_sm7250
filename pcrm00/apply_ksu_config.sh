@@ -62,6 +62,16 @@ SCONFIG="$ROOT/scripts/config"
     -e KSU_SUSFS_PRIORITY_UID_FILTER \
     -d KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
 
+# --- vendor scheduler-assist rwsem hooks ---------------------------------
+# OPLUS_FEATURE_SCHED_ASSIST (restored upstream macro) makes kernel/locking/
+# rwsem.c call uxchain_rwsem_down/up/wake. Their definitions in vendor
+# sched_assist_common.c are inside #ifdef CONFIG_MMAP_LOCK_OPT, and the stock
+# config leaves that option off:
+#   ld.lld: error: undefined symbol: uxchain_rwsem_down (and _up, _wake)
+# Turn it on so the vendor code provides them. It only affects sched_assist /
+# uifirst (ux_once vruntime boost); sched_assist_common.o compiles cleanly with it.
+"$SCONFIG" --file "$CFG" -e MMAP_LOCK_OPT
+
 # --- kprobes -------------------------------------------------------------
 # The STOCK PCRM00 config ships "# CONFIG_KPROBES is not set". BakaSU's
 # selinux_hide / runtime paths and parts of the SUSFS compat layer use kprobes,
