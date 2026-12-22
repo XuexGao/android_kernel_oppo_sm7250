@@ -144,6 +144,31 @@ elif [ ! -e "$ROOT/drivers/soc/oplus/owakelock" ]; then
 fi
 
 # ---------------------------------------------------------------------------
+# 3b. vendor/kernel/msm-4.19 -> repo root
+#
+#    Some vendor sources include kernel headers through a path that assumes
+#    OPPO's original layout, e.g. from vendor/oplus/kernel/charger/charger_ic/:
+#
+#        #include "../../../../kernel/msm-4.19/drivers/power/supply/qcom/storm-watch.h"
+#
+#    Upstream the kernel really lived at <android>/kernel/msm-4.19/, so that
+#    climbed back into the kernel tree. Here the kernel is the repo root and
+#    vendor/ is directly under it, so the same path lands in vendor/kernel/...
+#    Provide that path as a link to the root instead of rewriting vendor code.
+# ---------------------------------------------------------------------------
+say "=== vendor/kernel/msm-4.19 compatibility link ==="
+mkdir -p "$ROOT/vendor/kernel"
+ln -sfn ../.. "$ROOT/vendor/kernel/msm-4.19"
+say "  vendor/kernel/msm-4.19 -> $(readlink "$ROOT/vendor/kernel/msm-4.19")  (repo root)"
+if [ -f "$ROOT/vendor/oplus/kernel/charger/charger_ic/oplus_battery_msm7250_R.h" ]; then
+    if [ -f "$ROOT/vendor/kernel/msm-4.19/drivers/power/supply/qcom/storm-watch.h" ]; then
+        say "  relative include resolves: yes"
+    else
+        say "  WARN relative include still broken"
+    fi
+fi
+
+# ---------------------------------------------------------------------------
 # 4. Point the symlinks at the trees, at the right relative depth.
 # ---------------------------------------------------------------------------
 say "=== symlinks ==="
