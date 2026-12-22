@@ -218,14 +218,18 @@ jobs:
           # reliable (ksu_su_compat_enabled / ksu_handle_input_handle_event are
           # inlined or compressed away even though the code is there).
           # Each marker below is a literal from the driver itself:
-          #   BakaSU:  sucompat.c pr_info, core/init.c version banner, lsm_hooks.c alert
+          #   BakaSU:  sucompat.c pr_info, core/init.c version banner (carries the
+          #            KSU_VERSION_FULL literal, our CONFIG_KSU_FULL_NAME_FORMAT),
+          #            supercall/dispatch.c error string.
+          #            (lsm_hooks.c's "BakaSU won't working" alert is inside a
+          #            compatibility #ifdef that this kernel does not take.)
           #   SUSFS:   fs/susfs.c log lines (init, sus_path add)
           #   display: SDE/DSI/oplus_display pr_* and SDE_ERROR messages
           #   charger: OplusCharger log tag, oplus_chg device name
           strings -a "$IMG" > /tmp/img.strings
           echo "=== BakaSU markers ==="
           for s in "ksu_handle_faccessat su->sh" "Initialized with driver version" \
-                   "get_full_version: copy_to_user failed" "BakaSU won't working"; do
+                   "get_full_version: copy_to_user failed" "BakaSU-pcrm00-v1.0.0-35341"; do
             if grep -qF -- "$s" /tmp/img.strings; then echo "  OK   $s"; else echo "::error::missing marker: $s"; exit 1; fi
           done
           echo "=== SUSFS markers ==="

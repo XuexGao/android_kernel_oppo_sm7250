@@ -180,7 +180,8 @@ A push to `pcrm00-resukisu` also triggers it. The workflow:
    inline helpers vanish and data symbols are compressed away):
    BakaSU log/version strings (`"ksu_handle_faccessat su->sh"`,
    `"Initialized with driver version"`, `"get_full_version: copy_to_user failed"`,
-   `"BakaSU won't working"`), SUSFS log strings (`"susfs is initialized! version:"`,
+   `"BakaSU-pcrm00-v1.0.0-35341"` — the compiled `KSU_VERSION_FULL`), SUSFS log
+   strings (`"susfs is initialized! version:"`,
    `"flagged AS_FLAGS_SUS_PATH on pathname"`, `"CMD_SUSFS_ADD_SUS_PATH -> ret"`),
    and display/charger strings (`sde_kms`, `sde_connector`, `dsi_panel`,
    `oplus_display`, `OplusCharger`, `oplus_chg`) — the check that would have
