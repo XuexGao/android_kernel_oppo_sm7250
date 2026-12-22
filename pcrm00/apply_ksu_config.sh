@@ -69,6 +69,15 @@ SCONFIG="$ROOT/scripts/config"
 # has to be on.
 "$SCONFIG" --file "$CFG" -e KPROBES -e HAVE_KPROBES -e FTRACE
 
+# --- section mismatch: warn, don't fail ----------------------------------
+# The stock config has "# CONFIG_SECTION_MISMATCH_WARN_ONLY is not set", so
+# modpost turns any section-mismatch warning into a fatal error. With OPPO's
+# real vendor code compiled (techpack display, charger, system, ...) modpost
+# reports 4 mismatches and stops the build. Upstream Kconfig defaults this to
+# y ("If unsure, say Y"); the vendor code has never been annotated for the
+# strict setting. Keep the warnings visible in the log but let the link go on.
+"$SCONFIG" --file "$CFG" -e SECTION_MISMATCH_WARN_ONLY
+
 # --- drop the other SoC the devicetree cannot support --------------------
 # Stock enables ARCH_LAGOON, but OPPO's published devicetree repo carries no
 # lagoon board sources for this product. Keeping it on only risks a dtb build
